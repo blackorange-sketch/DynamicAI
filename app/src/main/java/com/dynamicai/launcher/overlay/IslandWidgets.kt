@@ -6,6 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.togetherWith
@@ -322,7 +326,7 @@ internal fun LensPlayerCard(np: com.dynamicai.launcher.music.NowPlaying) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Canvas(
                 Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f))
-                    .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures { hub.openPlayer(ctx) } }
+                    .pointerInput(Unit) { detectTapGestures { hub.openPlayer(ctx) } }
             ) {
                 val dst = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt())
                 prevArt?.let { drawImage(it, dstSize = dst) }
@@ -334,7 +338,7 @@ internal fun LensPlayerCard(np: com.dynamicai.launcher.music.NowPlaying) {
                         for (i in 0 until n) {
                             // смуги відкриваються з невеликим зсувом одна за одною
                             val local = ((k * 1.4f) - i * 0.07f).coerceIn(0f, 1f)
-                            androidx.compose.ui.graphics.drawscope.clipRect(i * sw, 0f, i * sw + sw * local, size.height) {
+                            clipRect(i * sw, 0f, i * sw + sw * local, size.height) {
                                 drawImage(img, dstSize = dst)
                             }
                         }
@@ -404,11 +408,11 @@ internal fun LensPlayerCard(np: com.dynamicai.launcher.music.NowPlaying) {
                 color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            PressButton(androidx.compose.material.icons.Icons.Default.SkipPrevious, false) { hub.previous() }
+            PressButton(Icons.Default.SkipPrevious, false) { hub.previous() }
             Spacer(Modifier.width(18.dp))
-            PressButton(if (np.playing) androidx.compose.material.icons.Icons.Default.Pause else androidx.compose.material.icons.Icons.Default.PlayArrow, true) { hub.togglePlay() }
+            PressButton(if (np.playing) Icons.Default.Pause else Icons.Default.PlayArrow, true) { hub.togglePlay() }
             Spacer(Modifier.width(18.dp))
-            PressButton(androidx.compose.material.icons.Icons.Default.SkipNext, false) { hub.next() }
+            PressButton(Icons.Default.SkipNext, false) { hub.next() }
         }
     }
 }

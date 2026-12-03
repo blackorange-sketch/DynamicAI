@@ -70,3 +70,62 @@ fun rememberAnimatedDismiss(onDismiss: () -> Unit): Pair<Boolean, () -> Unit> {
         }
     }
 }
+
+
+/** Стан «перетікання» меню: 0 — крапля в точці дотику, 1 — розкрите меню (за мотивами Glassmenu). */
+@Composable
+fun rememberMenuMorph(closing: Boolean): androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+    val p = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(closing) {
+        if (closing) p.animateTo(0f, androidx.compose.animation.core.tween(150, easing = Motion.Accel))
+        else p.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 380f))
+    }
+    return p
+}
+
+/**
+ * Меню «виростає» з точки дотику: обрис плавно розтягується від маленької округлої краплі
+ * під пальцем до повного прямокутника меню. Ставиться першим у ланцюжку.
+ */
+fun Modifier.morphFromPoint(
+    p: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    anchorLocal: () -> androidx.compose.ui.geometry.Offset,
+    startSize: androidx.compose.ui.unit.Dp = 52.dp,
+    corner: androidx.compose.ui.unit.Dp = 22.dp
+): Modifier = graphicsLayer {
+    val v = p.value
+    val a0 = anchorLocal()
+    val a = if (a0 == androidx.compose.ui.geometry.Offset.Unspecified) androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+        else androidx.compose.ui.geometry.Offset(a0.x.coerceIn(0f, size.width), a0.y.coerceIn(0f, size.height))
+    alpha = (v * 4f).coerceIn(0f, 1f)
+    if (v < 0.995f) {
+        val k = v.coerceIn(0f, 1f)
+        val s0 = startSize.toPx()
+        fun lerpF(x: Float, y: Float) = x + (y - x) * k
+        val l = lerpF(a.x - s0 / 2f, 0f); val t = lerpF(a.y - s0 / 2f, 0f)
+        val r = lerpF(a.x + s0 / 2f, size.width); val b = lerpF(a.y + s0 / 2f, size.height)
+        val rad = lerpF(s0 / 2f, corner.toPx())
+        clip = true
+        shape = object : androidx.compose.ui.graphics.Shape {
+            override fun createOutline(
+                size: androidx.compose.ui.geometry.Size,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                density: androidx.compose.ui.unit.Density
+            ) = androidx.compose.ui.graphics.Outline.Rounded(
+                androidx.compose.ui.geometry.RoundRect(l, t, r, b, androidx.compose.ui.geometry.CornerRadius(rad))
+            )
+        }
+    } else {
+        clip = false
+        shape = androidx.compose.ui.graphics.RectangleShape
+    }
+}
+
+/** Вміст меню з'являється в другій половині розкриття і трохи «спливає». */
+fun Modifier.morphContent(
+    p: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>
+): Modifier = graphicsLayer {
+    val v = p.value
+    alpha = ((v - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    translationY = (1f - v.coerceIn(0f, 1f)) * 10.dp.toPx()
+}

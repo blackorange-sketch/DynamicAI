@@ -83,6 +83,8 @@ import com.dynamicai.launcher.music.NowPlaying
 import com.dynamicai.launcher.macro.TriggerPermissions
 import com.dynamicai.launcher.ui.theme.AppTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -175,6 +177,16 @@ fun IslandHost(
     }
     val close = { closeThen {} }
 
+    // Нахил персонажа від прокрутки списків лаунчера
+    val tilt = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        ScrollPulse.velocity.collectLatest { v ->
+            tilt.animateTo((-v / 4f).coerceIn(-1f, 1f), spring(dampingRatio = 0.8f, stiffness = 700f))
+            delay(90)
+            tilt.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 160f))
+        }
+    }
+
     // Нове сповіщення — персонаж дивується («!» і підскок)
     val pulse = peek?.id ?: 0L
     val shownMood = mood
@@ -256,7 +268,7 @@ fun IslandHost(
     val dropW = (screenW - 48.dp).coerceAtMost(320.dp)
     val winW = when {
         listening -> maxOf(tw, dropW)
-        badgeOn -> tw + 2 * 40.dp
+        badgeOn -> tw + 80.dp
         else -> tw
     }
     val winH = if (listening) th + 64.dp else th
@@ -367,7 +379,13 @@ fun IslandHost(
                 mood = if (shownMood == BuddyMood.SLEEP && mode != "idle") BuddyMood.IDLE else shownMood,
                 size = buddyS,
                 micLevel = micLevel,
-                modifier = Modifier.offset(buddyX, buddyY),
+                modifier = Modifier.offset(buddyX, buddyY).graphicsLayer {
+                    // Нахил від швидкості прокрутки: відхиляється, трохи витягується і пружно вирівнюється
+                    val t = tilt.value
+                    rotationZ = t * 18f
+                    scaleY = 1f + kotlin.math.abs(t) * 0.14f
+                    scaleX = 1f - kotlin.math.abs(t) * 0.08f
+                },
                 pulse = pulse,
                 onTap = { if (isOpen) closeThen(onOpenChat) else onOpen() },
                 onLongPress = { if (isOpen) closeThen(onVoice) else onVoice() }
@@ -481,7 +499,7 @@ private fun PeekContent(modifier: Modifier, p: IslandPeek) {
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(p.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(com.dynamicai.launcher.ui.rememberDecoded(p.title, AppTheme.colors.accentLight, maxMs = 500), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (p.text.isNotBlank()) Text(p.text, color = Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

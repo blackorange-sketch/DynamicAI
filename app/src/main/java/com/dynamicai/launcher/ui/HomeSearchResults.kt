@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -203,22 +204,45 @@ fun HomeSearchResults(
                     if (suggestions.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) { NothingFound(query) }
                     }
-                    // Застосунки — плитками зверху, решта результатів — рядками знизу
-                    val ordered = suggestions.filterIsInstance<Suggestion.App>() +
-                        suggestions.filter { it !is Suggestion.App }
-                    items(
-                        ordered,
-                        key = { it.stableKey() },
-                        span = { s -> GridItemSpan(if (s is Suggestion.App) 1 else maxLineSpan) }
-                    ) { s ->
-                        if (s is Suggestion.App) {
-                            AppGridItem(
-                                app = s.app,
-                                onLongClick = { onAppLongClick(s.app) },
-                                onTap = { onAppTap(s.app) }
-                            )
-                        } else {
-                            SuggestionRow(s) { fire(s) }
+                    // Палітра команд (за мотивами Northwind ⌘K): розділи з заголовками,
+                    // найкращий збіг підсвічено — саме він виконається з клавіатури (Enter)
+                    val apps = suggestions.filterIsInstance<Suggestion.App>()
+                    val groups = listOf(
+                        "Застосунки" to apps,
+                        "Дії" to suggestions.filterIsInstance<Suggestion.Action>(),
+                        "Контакти" to suggestions.filterIsInstance<Suggestion.Contact>(),
+                        "Налаштування" to suggestions.filterIsInstance<Suggestion.Setting>(),
+                        "Ще" to suggestions.filterIsInstance<Suggestion.Extra>()
+                    ).filter { it.second.isNotEmpty() }
+                    val topKey = suggestions.firstOrNull()?.stableKey()
+                    val multi = groups.size > 1
+                    groups.forEachIndexed { gi, (title, list) ->
+                        if (multi) item(key = "hdr_$title", span = { GridItemSpan(maxLineSpan) }) {
+                            PaletteHeader(title, list.size, Modifier.flowInItem(gi * 40))
+                        }
+                        items(
+                            list,
+                            key = { it.stableKey() },
+                            span = { s -> GridItemSpan(if (s is Suggestion.App) 1 else maxLineSpan) }
+                        ) { s ->
+                            val top = s.stableKey() == topKey
+                            Box(Modifier.then(if (top) Modifier.topHit() else Modifier)) {
+                                if (s is Suggestion.App) {
+                                    AppGridItem(
+                                        app = s.app,
+                                        onLongClick = { onAppLongClick(s.app) },
+                                        onTap = { onAppTap(s.app) }
+                                    )
+                                } else {
+                                    SuggestionRow(s) { fire(s) }
+                                }
+                                if (top && s !is Suggestion.App) {
+                                    Text(
+                                        "↵", color = AppTheme.colors.accent, fontSize = 13.sp,
+                                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -249,4 +273,37 @@ fun HomeSearchResults(
             }
         }
     }
+}
+
+
+/** Заголовок розділу палітри: назва і кількість збігів. */
+@Composable
+private fun PaletteHeader(title: String, count: Int, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title.uppercase(), color = AppTheme.colors.textMuted, fontSize = 11.sp, letterSpacing = 1.2.sp)
+        Spacer(Modifier.width(6.dp))
+        Text("$count", color = AppTheme.colors.textMuted.copy(alpha = 0.6f), fontSize = 11.sp)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f).height(0.5.dp).background(AppTheme.colors.glassBorder))
+    }
+}
+
+/** Підсвітка найкращого збігу: м'яка акцентна підкладка, що «дихає» при появі. */
+@Composable
+private fun Modifier.topHit(): Modifier {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 400f)) }
+    val accent = AppTheme.colors.accent
+    return this
+        .graphicsLayer { val sc = 0.96f + 0.04f * a.value; scaleX = sc; scaleY = sc }
+        .clip(RoundedCornerShape(16.dp))
+        .background(accent.copy(alpha = 0.12f))
+        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+}
+
+/** Поява заголовка розділу з невеликою затримкою. */
+private fun Modifier.flowInItem(delayMs: Int): Modifier = composed {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(delayMs.toLong()); a.animateTo(1f, tween(220)) }
+    graphicsLayer { alpha = a.value; translationX = (1f - a.value) * 12.dp.toPx() }
 }

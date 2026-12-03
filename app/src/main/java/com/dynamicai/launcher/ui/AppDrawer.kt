@@ -73,6 +73,7 @@ fun AppDrawer(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                com.dynamicai.launcher.overlay.ScrollPulse.feed(consumed.y)
                 if (source == NestedScrollSource.Drag) {
                     val atTop = gridState.firstVisibleItemIndex == 0 
                                 && gridState.firstVisibleItemScrollOffset == 0

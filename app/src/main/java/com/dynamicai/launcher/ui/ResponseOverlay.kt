@@ -100,7 +100,7 @@ fun ResponseOverlay(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = text,
+                text = rememberDecoded(text, AppTheme.colors.accent),
                 color = AppTheme.colors.textPrimary,
                 fontSize = 15.sp,
                 maxLines = if (expanded) Int.MAX_VALUE else 4,

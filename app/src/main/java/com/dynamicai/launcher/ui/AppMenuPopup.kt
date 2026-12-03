@@ -71,6 +71,12 @@ object AppShortcuts {
 }
 
 private class AnchorPositionProvider(private val anchor: Offset, private val gapPx: Int) : PopupPositionProvider {
+    /** Де опинилось меню — щоб анімація «виростала» саме з точки дотику. */
+    var placed: IntOffset = IntOffset.Zero
+    /** Точка дотику в координатах меню. */
+    fun anchorLocal(): Offset = if (anchor == Offset.Unspecified) Offset.Unspecified
+        else Offset(anchor.x - placed.x, anchor.y - placed.y)
+
     override fun calculatePosition(
         anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize
     ): IntOffset {
@@ -81,6 +87,7 @@ private class AnchorPositionProvider(private val anchor: Offset, private val gap
         val above = ay > windowSize.height / 2
         val y = if (above) ay - popupContentSize.height - gapPx * 3 else ay + gapPx * 3
         return IntOffset(x, y.coerceIn(gapPx, (windowSize.height - popupContentSize.height - gapPx).coerceAtLeast(gapPx)))
+            .also { placed = it }
     }
 }
 
@@ -99,14 +106,16 @@ fun AppMenuPopup(
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     // Дотик поза меню / «Назад» — меню стискається й гасне, а не зникає миттєво
     val (closing, dismiss) = rememberAnimatedDismiss(onDismiss)
+    val provider = remember(anchor) { AnchorPositionProvider(anchor, gap) }
+    val morph = rememberMenuMorph(closing)
     Popup(
-        popupPositionProvider = remember(anchor) { AnchorPositionProvider(anchor, gap) },
+        popupPositionProvider = provider,
         onDismissRequest = dismiss,
         properties = PopupProperties(focusable = true)
     ) {
         Column(
             Modifier
-                .popIn(closing)
+                .morphFromPoint(morph, provider::anchorLocal, corner = 22.dp)
                 .width(264.dp)
                 .shadow(16.dp, RoundedCornerShape(22.dp))
                 .clip(RoundedCornerShape(22.dp))
@@ -114,6 +123,8 @@ fun AppMenuPopup(
                 .border(0.5.dp, AppTheme.colors.glassBorder, RoundedCornerShape(22.dp))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
+          // Вміст проявляється, коли «крапля» меню вже майже розкрилась
+          Column(Modifier.fillMaxWidth().morphContent(morph)) {
             Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 app.bitmap?.let {
                     Image(it.asImageBitmap(), null, Modifier.size(28.dp).iconShape())
@@ -141,6 +152,7 @@ fun AppMenuPopup(
                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(AppTheme.colors.glassBorder))
             }
             actions()
+          }
         }
     }
 }
@@ -159,14 +171,16 @@ fun LauncherMenuPopup(
 ) {
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     val (closing, dismiss) = rememberAnimatedDismiss(onDismiss)
+    val provider = remember(anchor) { AnchorPositionProvider(anchor, gap) }
+    val morph = rememberMenuMorph(closing)
     Popup(
-        popupPositionProvider = remember(anchor) { AnchorPositionProvider(anchor, gap) },
+        popupPositionProvider = provider,
         onDismissRequest = dismiss,
         properties = PopupProperties(focusable = true)
     ) {
         Column(
             Modifier
-                .popIn(closing)
+                .morphFromPoint(morph, provider::anchorLocal, startSize = 36.dp, corner = 26.dp)
                 .width(300.dp)
                 .shadow(18.dp, RoundedCornerShape(26.dp))
                 .clip(RoundedCornerShape(26.dp))
@@ -174,6 +188,7 @@ fun LauncherMenuPopup(
                 .border(0.5.dp, AppTheme.colors.glassBorder, RoundedCornerShape(26.dp))
                 .padding(14.dp)
         ) {
+          Column(Modifier.fillMaxWidth().morphContent(morph)) {
             tiles.chunked(3).forEachIndexed { r, row ->
                 Row(
                     Modifier.fillMaxWidth().padding(top = if (r == 0) 0.dp else 8.dp),
@@ -212,6 +227,7 @@ fun LauncherMenuPopup(
                     )
                 }
             }
+          }
         }
     }
 }

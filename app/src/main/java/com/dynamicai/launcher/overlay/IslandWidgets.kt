@@ -5,6 +5,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -14,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -222,5 +232,208 @@ internal fun LiquidBatteryCard(pct: Int, charging: Boolean, accent: Color, dange
                     size = Size(body.width, body.height * 0.5f))
             }
         }
+    }
+}
+
+/** Ease-out із перельотом («back»): значення проскакує ціль і м'яко повертається — як крапля, що набирає форму. */
+internal class BackOut(private val s: Float = 1.70158f) : androidx.compose.animation.core.Easing {
+    override fun transform(fraction: Float): Float {
+        val c1 = 1.70158f * s
+        val c3 = c1 + 1f
+        val t = fraction - 1f
+        return 1f + c3 * t * t * t + c1 * t * t
+    }
+}
+
+/** Поява елемента з невеликою затримкою: виринає знизу, трохи збільшуючись (каскад у панелі). */
+internal fun Modifier.flowIn(delayMs: Int): Modifier = composed {
+    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(delayMs.toLong())
+        a.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 320f))
+    }
+    graphicsLayer {
+        val v = a.value
+        alpha = v.coerceIn(0f, 1f)
+        translationY = (1f - v) * 14.dp.toPx()
+        val sc = 0.96f + 0.04f * v
+        scaleX = sc; scaleY = sc
+    }
+}
+
+/**
+ * Плеєр у стилі Lens: фон підфарбовується кольором обкладинки, зміна треку — «жалюзі»,
+ * прогрес — хвиля зі смужок, яку можна вести пальцем (перемотування).
+ */
+@Composable
+internal fun LensPlayerCard(np: com.dynamicai.launcher.music.NowPlaying) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val hub = com.dynamicai.launcher.music.MediaHub
+    // Колір обкладинки (Palette — у фоні, раз на обкладинку)
+    val tint by produceState(Color(0xFF3A3A40), np.art) {
+        val a = np.art ?: return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            try {
+                val p = androidx.palette.graphics.Palette.from(a).maximumColorCount(12).generate()
+                Color(p.getVibrantColor(p.getDominantColor(0xFF3A3A40.toInt())))
+            } catch (_: Throwable) { Color(0xFF3A3A40) }
+        }
+    }
+    val bg by androidx.compose.animation.animateColorAsState(tint, tween(700), label = "lensTint")
+
+    // «Жалюзі»: нова обкладинка проявляється смугами поверх старої
+    var prevArt by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var curArt by remember { mutableStateOf(np.art?.asImageBitmapSafe()) }
+    val blinds = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(np.title, np.art) {
+        val next = np.art?.asImageBitmapSafe()
+        if (next !== curArt) {
+            prevArt = curArt; curArt = next
+            blinds.snapTo(0f)
+            blinds.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            prevArt = null
+        }
+    }
+
+    // Позиція: оновлюється плавно, поки грає
+    var pos by remember { mutableLongStateOf(np.positionNow(android.os.SystemClock.elapsedRealtime())) }
+    var t by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(np) {
+        val start = withFrameMillis { it }
+        var last = 0L
+        while (isActive) {
+            val ms = withFrameMillis { it }
+            if (ms - last >= 33) {  // ~30 к/с вистачає для хвилі
+                last = ms
+                pos = np.positionNow(android.os.SystemClock.elapsedRealtime())
+                t = (ms - start) / 1000f
+            }
+            if (!np.playing) kotlinx.coroutines.delay(500)
+        }
+    }
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val frac = scrub ?: if (np.duration > 0) (pos.toFloat() / np.duration).coerceIn(0f, 1f) else 0f
+    val bars = remember(np.title) {
+        val rnd = java.util.Random(np.title.hashCode().toLong())
+        FloatArray(44) { 0.25f + 0.75f * (0.5f + 0.5f * kotlin.math.sin(it * 0.45f + rnd.nextFloat() * 2f)) * (0.6f + 0.4f * rnd.nextFloat()) }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(20.dp))
+            .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0.55f), bg.copy(alpha = 0.12f))))
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Canvas(
+                Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.08f))
+                    .pointerInput(Unit) { detectTapGestures { hub.openPlayer(ctx) } }
+            ) {
+                val dst = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt())
+                prevArt?.let { drawImage(it, dstSize = dst) }
+                curArt?.let { img ->
+                    val k = blinds.value
+                    if (k >= 0.999f || prevArt == null) drawImage(img, dstSize = dst)
+                    else {
+                        val n = 6; val sw = size.width / n
+                        for (i in 0 until n) {
+                            // смуги відкриваються з невеликим зсувом одна за одною
+                            val local = ((k * 1.4f) - i * 0.07f).coerceIn(0f, 1f)
+                            clipRect(i * sw, 0f, i * sw + sw * local, size.height) {
+                                drawImage(img, dstSize = dst)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = np.title to np.artist,
+                    transitionSpec = {
+                        (androidx.compose.animation.fadeIn(tween(260, 120)) + androidx.compose.animation.slideInVertically(tween(320, 80)) { it / 2 }) togetherWith
+                            (androidx.compose.animation.fadeOut(tween(140)) + androidx.compose.animation.slideOutVertically(tween(200)) { -it / 2 })
+                    },
+                    label = "lensTitle"
+                ) { (title, artist) ->
+                    Column {
+                        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(artist, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        // Хвиля-прогрес
+        Canvas(
+            Modifier.fillMaxWidth().height(30.dp).pointerInput(np.duration) {
+                if (np.duration <= 0) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    scrub = (down.position.x / size.width).coerceIn(0f, 1f)
+                    do {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull() ?: break
+                        scrub = (ch.position.x / size.width).coerceIn(0f, 1f)
+                        ch.consume()
+                    } while (ch.pressed)
+                    scrub?.let { hub.seekTo((it * np.duration).toLong()); pos = (it * np.duration).toLong() }
+                    scrub = null
+                }
+            }
+        ) {
+            val n = bars.size
+            val gap = size.width / n
+            val bw = gap * 0.55f
+            val head = frac * size.width
+            for (i in 0 until n) {
+                val x = i * gap + (gap - bw) / 2f
+                val near = (1f - kotlin.math.abs(x - head) / (gap * 4f)).coerceIn(0f, 1f)
+                val live = if (np.playing && scrub == null) 1f + 0.25f * near * kotlin.math.sin(t * 9f + i) else 1f
+                val bh = (size.height * bars[i] * live).coerceIn(3f, size.height)
+                val played = x + bw / 2f <= head
+                drawRoundRect(
+                    if (played) Color.White else Color.White.copy(alpha = 0.28f),
+                    topLeft = Offset(x, (size.height - bh) / 2f), size = Size(bw, bh), cornerRadius = CornerRadius(bw / 2f)
+                )
+            }
+            if (scrub != null) drawLine(Color.White, Offset(head, 0f), Offset(head, size.height), 2.dp.toPx(), cap = StrokeCap.Round)
+        }
+        Row(Modifier.fillMaxWidth()) {
+            val cur = if (np.duration > 0) (frac * np.duration).toLong() else pos
+            Text(android.text.format.DateUtils.formatElapsedTime(cur / 1000), color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+            Spacer(Modifier.weight(1f))
+            if (np.duration > 0) Text("-" + android.text.format.DateUtils.formatElapsedTime((np.duration - cur).coerceAtLeast(0) / 1000),
+                color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            PressButton(Icons.Default.SkipPrevious, false) { hub.previous() }
+            Spacer(Modifier.width(18.dp))
+            PressButton(if (np.playing) Icons.Default.Pause else Icons.Default.PlayArrow, true) { hub.togglePlay() }
+            Spacer(Modifier.width(18.dp))
+            PressButton(Icons.Default.SkipNext, false) { hub.next() }
+        }
+    }
+}
+
+private fun android.graphics.Bitmap.asImageBitmapSafe(): androidx.compose.ui.graphics.ImageBitmap? =
+    try { asImageBitmap() } catch (_: Throwable) { null }
+
+/** Кнопка, що «втискається» під пальцем (scale 0.94, як у китах). */
+@Composable
+internal fun PressButton(icon: androidx.compose.ui.graphics.vector.ImageVector, primary: Boolean, onClick: () -> Unit) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.9f else 1f, spring(dampingRatio = 0.5f, stiffness = 700f), label = "press")
+    Box(
+        Modifier.graphicsLayer { scaleX = sc; scaleY = sc }
+            .size(if (primary) 44.dp else 38.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (primary) Color.White else Color.White.copy(alpha = 0.10f))
+            .clickable(interactionSource = src, indication = null) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.material3.Icon(icon, null, tint = if (primary) Color.Black else Color.White,
+            modifier = Modifier.size(if (primary) 26.dp else 22.dp))
     }
 }

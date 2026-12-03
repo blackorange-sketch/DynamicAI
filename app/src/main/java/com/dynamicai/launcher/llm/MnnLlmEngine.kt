@@ -39,7 +39,7 @@ class MnnLlmEngine(private val context: Context) : LlmEngine {
         }
 
         private fun formatPrompt(prompt: String, modelId: String): String {
-            return if (modelId.contains("qwen3-", ignoreCase = true)) {
+            return if (modelId.contains("qwen3-", ignoreCase = true) && !modelId.contains("2507")) {
                 // /no_think для вимкнення thinking mode Qwen3
                 "$prompt\n/no_think"
             } else {

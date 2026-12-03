@@ -220,14 +220,15 @@ class LiteRtLlmEngine(private val context: Context) : LlmEngine {
                     asyncMethod.invoke(conversation, prompt, callback)
                     val now = System.currentTimeMillis()
                     Log.e(TAG, "⏱ stream: firstToken=${if (firstTokenAt > 0) firstTokenAt - t0 else -1}ms total=${now - t0}ms chars=${fullText.length}")
-                    return@withContext fullText.toString()
+                    // Qwen3.5 / LFM3 можуть повернути блок роздумів — у відповідь він не йде
+                    return@withContext MnnLlmEngine.stripThinking(fullText.toString())
                 } else {
                     // Fallback: без стрімінгу
                     val message = conversation.sendMessage(prompt)
                     val result = extractText(message) ?: message?.toString() ?: ""
                     if (result.isNotBlank()) onToken(result)
                     Log.e(TAG, "⏱ sendMessage (no stream): total=${System.currentTimeMillis() - t0}ms chars=${result.length}")
-                    return@withContext result
+                    return@withContext MnnLlmEngine.stripThinking(result)
                 }
             }
         } catch (t: Throwable) {

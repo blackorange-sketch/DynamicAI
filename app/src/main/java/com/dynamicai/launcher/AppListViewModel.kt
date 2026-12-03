@@ -534,6 +534,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // Застарілі (але завантажені) моделі мають бути відомі ще до першого завантаження рушія
+        try { ModelRepository.refreshImported(app) } catch (_: Throwable) {}
         // Список завантажених моделей оновлюється автоматично після будь-якої зміни (завантаження, видалення, очищення)
         viewModelScope.launch { downloadTrigger.collect { refreshDownloadedModels() } }
         try {
@@ -1178,30 +1180,11 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Завантажує будь-яку MNN-модель за ID (mnn-*) і активує її. */
     fun downloadMnnModelById(modelId: String) {
-        val folderName = when (modelId) {
-            "mnn-qwen3.5-0.8b" -> "qwen3.5-0.8b"
-            "mnn-qwen3.5-2b" -> "qwen3.5-2b"
-            "mnn-qwen3.5-4b" -> "qwen3.5-4b"
-            "mnn-gemma-4-e2b" -> "gemma-4-e2b"
-            "mnn-gemma-4-e4b" -> "gemma-4-e4b"
-            "mnn-lfm2.5-1.2b" -> "lfm2.5-1.2b"
-            "mnn-qwen3-0.6b" -> "qwen3-0.6b"
-            "mnn-qwen3-1.7b" -> "qwen3-1.7b"
-            "mnn-qwen2.5-1.5b" -> "qwen2.5-1.5b"
-            else -> return
-        }
-        val repoName = when (modelId) {
-            "mnn-qwen3.5-0.8b" -> "Qwen3.5-0.8B-MNN"
-            "mnn-qwen3.5-2b" -> "Qwen3.5-2B-MNN"
-            "mnn-qwen3.5-4b" -> "Qwen3.5-4B-MNN"
-            "mnn-gemma-4-e2b" -> "gemma-4-E2B-it-MNN"
-            "mnn-gemma-4-e4b" -> "gemma-4-E4B-it-MNN"
-            "mnn-lfm2.5-1.2b" -> "LFM2.5-1.2B-Instruct-MNN"
-            "mnn-qwen3-0.6b" -> "Qwen3-0.6B-MNN"
-            "mnn-qwen3-1.7b" -> "Qwen3-1.7B-MNN"
-            "mnn-qwen2.5-1.5b" -> "Qwen2.5-1.5B-Instruct-MNN"
-            else -> return
-        }
+        // Папка й репозиторій — із ModelRepository (url виду .../taobao-mnn/<repo>/resolve/main/...)
+        val model = ModelRepository.AVAILABLE_MODELS.firstOrNull { it.id == modelId && it.engine == "mnn" } ?: return
+        val folderName = model.fileName
+        val repoName = model.url.substringAfter("/taobao-mnn/", "").substringBefore("/resolve/")
+        if (repoName.isBlank()) return
 
         downloadingModelId = modelId
         _downloadProgress.value = ModelDownloader.Progress.Downloading(0, 0, 0)
@@ -1218,7 +1201,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
                 val isGemma = modelId.contains("gemma", ignoreCase = true)
                 val isQwen35 = modelId.contains("qwen3.5", ignoreCase = true)
-                val tokenizerName = if (isGemma) "tokenizer.mtok" else "tokenizer.txt"
+                // Новіші експорти MNN постачають токенізатор як tokenizer.mtok (рушій визначає формат за вмістом)
+                val tokenizerName = if (isGemma || modelId == "mnn-qwen3-4b-2507") "tokenizer.mtok" else "tokenizer.txt"
                 
                 val files = linkedMapOf(
                     "config.json" to 50L,

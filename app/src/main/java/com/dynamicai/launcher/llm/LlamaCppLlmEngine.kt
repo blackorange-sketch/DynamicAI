@@ -87,9 +87,9 @@ class LlamaCppLlmEngine(private val context: Context) : LlmEngine {
     } catch (_: Throwable) { false }
 
     private fun formatPrompt(prompt: String): String {
-        val name = File(modelPath).name.lowercase()
-        // Qwen3 (не 2507-Instruct) за замовчуванням «думає» — вимикаємо, як і в MNN
-        return if (name.contains("qwen3") && !name.contains("instruct-2507")) "$prompt\n/no_think" else prompt
+        // «Думання» (Qwen3 / Qwen3.5 / LFM3) вимикається нативно: після заголовка відповіді
+        // підставляється порожній блок <think></think>, як робить enable_thinking=false у шаблоні.
+        return prompt
     }
 
     private fun generate(prompt: String, onToken: ((String) -> Unit)?, job: Job?): String? {

@@ -95,8 +95,26 @@ std::vector<llama_token> tokenize(const llama_vocab * vocab, const std::string &
     return tokens;
 }
 
+std::string apply_template_legacy(const Engine * e, const std::string & user);
+
+// Gemma 4 uses <|turn>role ... <turn|>; the legacy template matcher does not know it yet.
+// Models whose template has a <think> block (Qwen3 / Qwen3.5 / LFM3) think by default:
+// an empty think block after the assistant header switches thinking off, exactly as
+// enable_thinking=false does in their Jinja templates.
 std::string apply_template(const Engine * e, const std::string & user) {
     if (e->tmpl.empty()) return user;
+    if (e->tmpl.find("<|turn>") != std::string::npos) {
+        return "<|turn>user\n" + user + "<turn|>\n<|turn>model\n";
+    }
+    std::string out = apply_template_legacy(e, user);
+    const bool chatml = e->tmpl.find("<|im_start|>") != std::string::npos;
+    if (chatml && e->tmpl.find("<think>") != std::string::npos && out != user) {
+        out += "<think>\n\n</think>\n\n";
+    }
+    return out;
+}
+
+std::string apply_template_legacy(const Engine * e, const std::string & user) {
     llama_chat_message msg{"user", user.c_str()};
     std::vector<char> buf(user.size() * 2 + 512);
     int n = llama_chat_apply_template(e->tmpl.c_str(), &msg, 1, true, buf.data(), static_cast<int32_t>(buf.size()));

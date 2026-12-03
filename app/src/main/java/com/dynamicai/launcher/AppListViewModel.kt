@@ -1197,7 +1197,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 val isGemma = modelId.contains("gemma", ignoreCase = true)
                 val isQwen35 = modelId.contains("qwen3.5", ignoreCase = true)
                 // Новіші експорти MNN постачають токенізатор як tokenizer.mtok (рушій визначає формат за вмістом)
-                val tokenizerName = if (isGemma || modelId == "mnn-qwen3-4b-2507") "tokenizer.mtok" else "tokenizer.txt"
+                val mtokModels = setOf("mnn-qwen3-4b-2507", "mnn-lfm3-1.7b", "mnn-minicpm5-2b")
+                val tokenizerName = if (isGemma || modelId in mtokModels) "tokenizer.mtok" else "tokenizer.txt"
                 
                 val files = linkedMapOf(
                     "config.json" to 50L,
@@ -1212,6 +1213,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                     files["visual.mnn"] = 100_000L
                     files["visual.mnn.weight"] = 1_000_000L
                 }
+                // MiniCPM5: окрема таблиця ембедингів
+                if (modelId.contains("minicpm5")) files["embeddings_int4.bin"] = 10_000_000L
                 if (isGemma) {
                     files["audio.mnn"] = 100_000L
                     files["audio.mnn.weight"] = 100_000_000L

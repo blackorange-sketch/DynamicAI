@@ -230,6 +230,24 @@ object ModelRepository {
             supportedBackends = listOf("CPU", "GPU")
         ),
         LlmModel(
+            id = "mnn-lfm3-1.7b",
+            name = "MNN LFM3 1.7B (Швидка)",
+            url = "https://huggingface.co/taobao-mnn/LFM3-1.7B-MNN/resolve/main/llm.mnn.weight",
+            sizeBytes = 983_000_000L,
+            fileName = "lfm3-1.7b",
+            engine = "mnn",
+            supportedBackends = listOf("CPU", "GPU")
+        ),
+        LlmModel(
+            id = "mnn-minicpm5-2b",
+            name = "MNN MiniCPM5 2B",
+            url = "https://huggingface.co/taobao-mnn/MiniCPM5-2B-MNN/resolve/main/llm.mnn.weight",
+            sizeBytes = 1_439_000_000L,
+            fileName = "minicpm5-2b",
+            engine = "mnn",
+            supportedBackends = listOf("CPU", "GPU")
+        ),
+        LlmModel(
             id = "mnn-qwen3-4b-2507",
             name = "MNN Qwen3 4B Instruct 2507 (Розумна)",
             url = "https://huggingface.co/taobao-mnn/Qwen3-4B-Instruct-2507-MNN/resolve/main/llm.mnn.weight",

@@ -1,5 +1,7 @@
 package com.dynamicai.launcher.widget
 
+import com.dynamicai.launcher.ui.touchGlow
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,5 +19,6 @@ fun Modifier.widgetCard(): Modifier = composed {
     this
         .clip(WidgetShape)
         .background(Brush.verticalGradient(listOf(AppTheme.colors.glassBackground, AppTheme.colors.glassBackgroundAlt)))
+        .touchGlow()
         .border(0.5.dp, AppTheme.colors.glassBorder, WidgetShape)
 }

@@ -90,6 +90,7 @@ fun GlassCard(
                     )
                 )
             )
+            .touchGlow(strength = 0.10f)
             .border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(

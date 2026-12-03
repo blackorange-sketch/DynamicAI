@@ -12,6 +12,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
@@ -63,23 +78,78 @@ fun Dock(
     val style = LocalGridStyle.current
     val dockShape = RoundedCornerShape(style.dockCornerDp.dp)
 
+    // Лінза (за мотивами Lens): ведеш пальцем по доку — іконки під ним пружно збільшуються,
+    // відпускаєш — відкривається та, що під пальцем. Звичайний тап працює як раніше.
+    val lensX = remember { mutableStateOf(Float.NaN) }          // x пальця у координатах вікна
+    val lensK = remember { Animatable(0f) }                      // сила лінзи 0..1
+    val centers = remember { mutableStateMapOf<Int, Float>() }   // центри іконок (x у вікні)
+    var rowLeft by remember { mutableStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val iconPx = with(LocalDensity.current) { iconSizeDp.dp.toPx() }
+    val currentItems by rememberUpdatedState(items)
+    val currentLaunch by rememberUpdatedState(onLaunch)
+    fun lensScale(i: Int): Float {
+        val k = lensK.value
+        if (k < 0.001f || lensX.value.isNaN()) return 1f
+        val c = centers[i] ?: return 1f
+        val d = (c - lensX.value) / (iconPx * 1.25f)
+        return 1f + 0.42f * k * kotlin.math.exp(-d * d)
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowLeft = it.positionInWindow().x }
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dragAmount ->
                     if (dragAmount < -20) onSwipeUp()
                 }
             }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var magnifying = false
+                    var lastHover = -1
+                    val slop = viewConfiguration.touchSlop
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        val dx = ch.position.x - down.position.x
+                        val dy = ch.position.y - down.position.y
+                        if (!magnifying && kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            magnifying = true
+                            scope.launch { lensK.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 500f)) }
+                        }
+                        if (magnifying) {
+                            lensX.value = rowLeft + ch.position.x
+                            ch.consume()   // іконки не отримають «тап», поки водимо лінзою
+                            val hover = centers.minByOrNull { kotlin.math.abs(it.value - lensX.value) }?.key ?: -1
+                            if (hover != lastHover && hover >= 0) {
+                                lastHover = hover
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        if (!ch.pressed) break
+                    }
+                    if (magnifying) {
+                        val target = centers.minByOrNull { kotlin.math.abs(it.value - lensX.value) }
+                        if (target != null && kotlin.math.abs(target.value - lensX.value) < iconPx * 0.9f) {
+                            currentItems.getOrNull(target.key)?.let { currentLaunch(it) }
+                        }
+                        scope.launch { lensK.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 300f)) }
+                    }
+                }
+            }
             .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(dockShape)
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         AppTheme.colors.glassBackground.copy(alpha = AppTheme.colors.glassBackground.alpha * style.dockOpacity),
                         AppTheme.colors.glassBackgroundAlt.copy(alpha = AppTheme.colors.glassBackgroundAlt.alpha * style.dockOpacity)
                     )
-                )
+                ),
+                shape = dockShape
             )
             .border(
                 width = 1.dp,
@@ -152,11 +222,15 @@ fun Dock(
                 label = "dockItem$index"
             )
             if (item.isFolder) {
-                IconPlate(iconSizeDp, Modifier.graphicsLayer {
+                IconPlate(iconSizeDp, Modifier
+                            .onGloballyPositioned { centers[index] = it.positionInWindow().x + it.size.width / 2f }
+                            .graphicsLayer {
                             alpha = itemAlpha
-                            val sc = 0.7f + 0.3f * itemAlpha
+                            val lens = lensScale(index)
+                            val sc = (0.7f + 0.3f * itemAlpha) * lens
                             scaleX = sc; scaleY = sc
-                            translationY = (1f - itemAlpha) * 14.dp.toPx()
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            translationY = (1f - itemAlpha) * 14.dp.toPx() - (lens - 1f) * 10.dp.toPx()
                         }, Modifier.pressable { onLaunch(item) }) {
                     item.bitmap?.let {
                         Icon(
@@ -171,11 +245,15 @@ fun Dock(
                 item.bitmap?.let {
                     IconPlate(
                         iconSizeDp,
-                        Modifier.graphicsLayer {
+                        Modifier
+                            .onGloballyPositioned { centers[index] = it.positionInWindow().x + it.size.width / 2f }
+                            .graphicsLayer {
                             alpha = itemAlpha
-                            val sc = 0.7f + 0.3f * itemAlpha
+                            val lens = lensScale(index)
+                            val sc = (0.7f + 0.3f * itemAlpha) * lens
                             scaleX = sc; scaleY = sc
-                            translationY = (1f - itemAlpha) * 14.dp.toPx()
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            translationY = (1f - itemAlpha) * 14.dp.toPx() - (lens - 1f) * 10.dp.toPx()
                         },
                         Modifier.pressable(
                             onTap = { onLaunch(item) },

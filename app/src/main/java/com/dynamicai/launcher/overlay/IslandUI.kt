@@ -56,6 +56,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,6 +83,8 @@ import com.dynamicai.launcher.music.NowPlaying
 import com.dynamicai.launcher.macro.TriggerPermissions
 import com.dynamicai.launcher.ui.theme.AppTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -147,7 +151,11 @@ fun IslandHost(
     /** Потрібний розмір вікна (dp) для компактних станів: спершу більший, після анімації — точний. */
     onWindowSize: (Dp, Dp) -> Unit,
     /** На скільки опустити розгорнуту панель, щоб вона стала під статус-бар (годинник лишається видно). */
-    openOffsetY: Dp = 0.dp
+    openOffsetY: Dp = 0.dp,
+    /** Розпізнаний на льоту текст (голосова крапля). */
+    heard: () -> String = { "" },
+    /** Зупинити запис голосу (дотик по краплі). */
+    onStopVoice: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val peek by IslandHub.peek.collectAsState()
@@ -168,6 +176,16 @@ fun IslandHost(
         }
     }
     val close = { closeThen {} }
+
+    // Нахил персонажа від прокрутки списків лаунчера
+    val tilt = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        ScrollPulse.velocity.collectLatest { v ->
+            tilt.animateTo((-v / 4f).coerceIn(-1f, 1f), spring(dampingRatio = 0.8f, stiffness = 700f))
+            delay(90)
+            tilt.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 160f))
+        }
+    }
 
     // Нове сповіщення — персонаж дивується («!» і підскок)
     val pulse = peek?.id ?: 0L
@@ -244,15 +262,26 @@ fun IslandHost(
     val buddyY by animateDpAsState(bpy, sizeSpec, label = "by")
     val buddyS by animateDpAsState(bs, sizeSpec, label = "bs")
 
+    // Краплі поза капсулою: голос (під островом) і лічильник сповіщень (праворуч)
+    val listening = mood == BuddyMood.LISTEN && !isOpen
+    val badgeOn = notifs.isNotEmpty() && (mode == "idle" || mode == "live" || mode == "music" || mode == "agent")
+    val dropW = (screenW - 48.dp).coerceAtMost(320.dp)
+    val winW = when {
+        listening -> maxOf(tw, dropW)
+        badgeOn -> tw + 80.dp
+        else -> tw
+    }
+    val winH = if (listening) th + 64.dp else th
+
     // Компактні стани: вікно змінює лише висоту (на всю ширину) — двічі на перехід
-    val lastW = remember { mutableStateOf(tw) }
-    val lastH = remember { mutableStateOf(th) }
-    LaunchedEffect(tw, th, expanded) {
+    val lastW = remember { mutableStateOf(winW) }
+    val lastH = remember { mutableStateOf(winH) }
+    LaunchedEffect(winW, winH, expanded) {
         if (expanded) return@LaunchedEffect
-        onWindowSize(maxOf(lastW.value, tw), maxOf(lastH.value, th))
-        lastW.value = tw; lastH.value = th
+        onWindowSize(maxOf(lastW.value, winW), maxOf(lastH.value, winH))
+        lastW.value = winW; lastH.value = winH
         delay(420)
-        onWindowSize(tw, th)
+        onWindowSize(winW, winH)
     }
 
     Box(
@@ -339,19 +368,7 @@ fun IslandHost(
                                     )
                                 }
                                 "music" -> EqBars(Modifier.size(20.dp, 14.dp))
-                                else -> if (notifs.isNotEmpty()) {
-                                    // Компактний лічильник: не ширший за значок стану, острів не розтягує
-                                    Box(
-                                        Modifier.heightIn(min = 16.dp).widthIn(min = 16.dp).clip(RoundedCornerShape(8.dp))
-                                            .background(AppTheme.colors.accent).padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            if (notifs.size > 9) "9+" else "${notifs.size}", color = Color.White,
-                                            fontSize = 9.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp
-                                        )
-                                    }
-                                } else IslandGlyph(mood, micLevel)
+                                else -> IslandGlyph(mood, micLevel)
                             }
                         }
                     }
@@ -362,12 +379,28 @@ fun IslandHost(
                 mood = if (shownMood == BuddyMood.SLEEP && mode != "idle") BuddyMood.IDLE else shownMood,
                 size = buddyS,
                 micLevel = micLevel,
-                modifier = Modifier.offset(buddyX, buddyY),
+                modifier = Modifier.offset(buddyX, buddyY).graphicsLayer {
+                    // Нахил від швидкості прокрутки: відхиляється, трохи витягується і пружно вирівнюється
+                    val t = tilt.value
+                    rotationZ = t * 18f
+                    scaleY = 1f + kotlin.math.abs(t) * 0.14f
+                    scaleX = 1f - kotlin.math.abs(t) * 0.08f
+                },
                 pulse = pulse,
                 onTap = { if (isOpen) closeThen(onOpenChat) else onOpen() },
                 onLongPress = { if (isOpen) closeThen(onVoice) else onVoice() }
             )
         }
+        // Голосова крапля під капсулою
+        VoiceDrop(
+            listening = listening, micLevel = micLevel, heard = heard, width = dropW,
+            onStop = onStopVoice, modifier = Modifier.offset(y = offY + h)
+        )
+        // Лічильник сповіщень — окрема крапля праворуч від капсули
+        BadgeDrop(
+            count = notifs.size, visible = badgeOn, accent = AppTheme.colors.accent,
+            modifier = Modifier.offset(x = w / 2 + 17.dp, y = offY)
+        )
     }
 }
 
@@ -466,7 +499,7 @@ private fun PeekContent(modifier: Modifier, p: IslandPeek) {
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(p.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(com.dynamicai.launcher.ui.rememberDecoded(p.title, AppTheme.colors.accentLight, maxMs = 500), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (p.text.isNotBlank()) Text(p.text, color = Soft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -616,6 +649,15 @@ private fun SuggestionsBlock(weather: WeatherState?, onClose: () -> Unit) {
 private fun LiveList(live: List<LiveItem>, now: Long, onClose: () -> Unit) {
     val ctx = LocalContext.current
     live.sortedBy { livePriority(it.kind) }.take(3).forEach { item ->
+        // Таймер/секундомір — кільце, навігація — міні-схема маршруту (як у Daylight)
+        if (item.kind == LiveItem.Kind.TIMER || item.kind == LiveItem.Kind.STOPWATCH) {
+            TimerRingRow(item, now) { IslandHub.open(ctx, item.intent, item.pkg); onClose() }
+            return@forEach
+        }
+        if (item.kind == LiveItem.Kind.NAV) {
+            NavMapRow(item) { IslandHub.open(ctx, item.intent, item.pkg); onClose() }
+            return@forEach
+        }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { IslandHub.open(ctx, item.intent, item.pkg); onClose() }
                 .padding(vertical = 6.dp),
@@ -919,4 +961,113 @@ private fun NotifRow(n: IslandNotif, onClose: () -> Unit, onReplyFocus: (Boolean
             }
         }
     }
+}
+
+
+/** Перший побачений залишок таймера = його повна тривалість (система не повідомляє початкову). */
+private val timerTotals = HashMap<String, Long>()
+
+@Composable
+private fun TimerRingRow(item: LiveItem, now: Long, onClick: () -> Unit) {
+    val timer = item.kind == LiveItem.Kind.TIMER
+    val left = (item.chrono - now).coerceAtLeast(0)
+    val total = if (timer) timerTotals.getOrPut(item.key) { left.coerceAtLeast(1000) }.coerceAtLeast(left) else 60_000L
+    val frac = if (timer) left.toFloat() / total else ((now - item.chrono).coerceAtLeast(0) % 60_000L) / 60_000f
+    val shown by animateFloatAsState(frac, tween(900), label = "ring")
+    val c1 = if (timer) Color(0xFFFF8A3D) else Color(0xFF64D2FF)
+    val c2 = if (timer) Color(0xFFFF3D6E) else Color(0xFF5E5CE6)
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(c1.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))))
+            .clickable { onClick() }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.matchParentSize()) {
+                val st = 5.dp.toPx()
+                val inset = st / 2f
+                val arc = androidx.compose.ui.geometry.Size(size.width - st, size.height - st)
+                drawArc(Color.White.copy(alpha = 0.10f), 0f, 360f, false, Offset(inset, inset), arc,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(st))
+                drawArc(
+                    Brush.sweepGradient(listOf(c1, c2, c1)), -90f, 360f * shown.coerceIn(0f, 1f), false, Offset(inset, inset), arc,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(st, cap = StrokeCap.Round)
+                )
+            }
+            Text(if (timer) "⏳" else "⏱", fontSize = 18.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(chronoText(item, now), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(item.title.ifBlank { if (timer) "Таймер" else "Секундомір" }, color = Soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun NavMapRow(item: LiveItem, onClick: () -> Unit) {
+    // Стилізований маршрут: ламана «по кварталах», що залежить від поїздки; крапка їде по ній
+    val seed = item.key.hashCode()
+    val route = remember(seed) {
+        val r = java.util.Random(seed.toLong())
+        var x = 0.08f; var y = 0.85f
+        val pts = mutableListOf(Offset(x, y))
+        repeat(4) { i ->
+            if (i % 2 == 0) x = (x + 0.15f + r.nextFloat() * 0.25f).coerceAtMost(0.92f)
+            else y = (y - 0.15f - r.nextFloat() * 0.25f).coerceAtLeast(0.12f)
+            pts += Offset(x, y)
+        }
+        pts
+    }
+    val t by rememberInfiniteTransitionCompat()
+    val txt = (item.title + " " + item.text).lowercase()
+    val arrow = when {
+        "ліворуч" in txt || "наліво" in txt || "left" in txt || "w lewo" in txt -> "↰"
+        "праворуч" in txt || "направо" in txt || "right" in txt || "w prawo" in txt -> "↱"
+        "розвор" in txt || "u-turn" in txt || "zawr" in txt -> "↶"
+        else -> "↑"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF34C759).copy(alpha = 0.12f)).clickable { onClick() }.padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(84.dp, 58.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.05f))) {
+            // Сітка кварталів
+            val gs = 12.dp.toPx()
+            var gx = gs; while (gx < size.width) { drawLine(Color.White.copy(alpha = 0.06f), Offset(gx, 0f), Offset(gx, size.height), 1f); gx += gs }
+            var gy = gs; while (gy < size.height) { drawLine(Color.White.copy(alpha = 0.06f), Offset(0f, gy), Offset(size.width, gy), 1f); gy += gs }
+            val pts = route.map { Offset(it.x * size.width, it.y * size.height) }
+            val path = androidx.compose.ui.graphics.Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) } }
+            drawPath(path, Color(0xFF34C759), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            // Позиція на маршруті
+            val lens = pts.zipWithNext { a, b -> (b - a).getDistance() }
+            var d = lens.sum() * t
+            var pos = pts.last()
+            for (i in lens.indices) { if (d <= lens[i]) { pos = pts[i] + (pts[i + 1] - pts[i]) * (d / lens[i]); break }; d -= lens[i] }
+            drawCircle(Color.White, 5.dp.toPx(), pos)
+            drawCircle(Color(0xFF0A84FF), 3.5.dp.toPx(), pos)
+            drawCircle(Color(0xFFFF453A), 3.5.dp.toPx(), pts.last())
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(arrow, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.title.ifBlank { "Маршрут" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (item.text.isNotBlank()) Text(item.text, color = Soft, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 0→1 за 6 с по колу — повільний рух крапки маршрутом. */
+@Composable
+private fun rememberInfiniteTransitionCompat(): State<Float> {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "nav")
+    return inf.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(tween(6000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "navT"
+    )
 }

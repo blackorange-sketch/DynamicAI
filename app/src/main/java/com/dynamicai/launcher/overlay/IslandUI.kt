@@ -15,6 +15,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.EaseInCubic
+import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -120,7 +122,7 @@ private fun rememberNow(active: Boolean): Long {
 /** Висота капсули: вписується у статус-бар біля камери і не закриває годинник та значки. */
 val ISLAND_H = 30.dp
 
-private const val COLLAPSE_MS = 380L
+private const val COLLAPSE_MS = 430L
 
 /**
  * Острівець у стилі Coucou: одна й та сама капсула морфиться між станами
@@ -212,9 +214,21 @@ fun IslandHost(
     // Пружини: розкриття — м'яке з легким «желе», дрібні зміни — швидкі
     val big = mode == "open" || collapsing
     val sizeSpec = if (big) spring<Dp>(dampingRatio = 0.74f, stiffness = 420f) else spring(dampingRatio = 0.8f, stiffness = 620f)
-    val w by animateDpAsState(tw, sizeSpec, label = "iw")
-    val h by animateDpAsState(th, sizeSpec, label = "ih")
-    val r by animateDpAsState(tr, sizeSpec, label = "ir")
+    // Розкриття «краплею»: спершу ширина з перельотом, слідом висота; закриття — навпаки, без пружини
+    val opening = mode == "open"
+    val wSpec: androidx.compose.animation.core.AnimationSpec<Dp> = when {
+        opening -> tween(520, easing = BackOut(0.9f))
+        collapsing -> tween(280, delayMillis = 50, easing = EaseInCubic)
+        else -> sizeSpec
+    }
+    val hSpec: androidx.compose.animation.core.AnimationSpec<Dp> = when {
+        opening -> tween(600, delayMillis = 50, easing = BackOut(0.7f))
+        collapsing -> tween(330, delayMillis = 90, easing = EaseInOutCubic)
+        else -> sizeSpec
+    }
+    val w by animateDpAsState(tw, wSpec, label = "iw")
+    val h by animateDpAsState(th, hSpec, label = "ih")
+    val r by animateDpAsState(tr, wSpec, label = "ir")
     val bg by animateColorAsState(
         if (isOpen) AppTheme.colors.background.copy(alpha = 0.96f) else IslandBlack, tween(260), label = "ibg"
     )
@@ -276,8 +290,15 @@ fun IslandHost(
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
-                    val inDelay = if (targetState == "open") 110 else 60
-                    fadeIn(tween(160, delayMillis = inDelay)) togetherWith fadeOut(tween(80))
+                    if (targetState == "open") {
+                        // Вміст «проявляється» з краплі, коли вона вже майже набрала форму
+                        (fadeIn(tween(220, delayMillis = 200)) +
+                            scaleIn(tween(420, delayMillis = 160, easing = BackOut(1.2f)), initialScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f))) togetherWith
+                            fadeOut(tween(70))
+                    } else if (initialState == "open") {
+                        fadeIn(tween(160, delayMillis = 220)) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 0.95f, transformOrigin = TransformOrigin(0.5f, 0f)))
+                    } else fadeIn(tween(160, delayMillis = 60)) togetherWith fadeOut(tween(80))
                 },
                 contentAlignment = Alignment.TopStart,
                 label = "island"
@@ -379,7 +400,7 @@ private fun ExpandedContent(
             .padding(top = 14.dp, bottom = 8.dp)
     ) {
         // Шапка: ліворуч місце для персонажа (він — окремий шар і «приїжджає» сюди з капсули)
-        Row(Modifier.fillMaxWidth().padding(start = 76.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().flowIn(200).padding(start = 76.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now)), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(SimpleDateFormat("EEEE, d MMMM", Locale("uk")).format(Date(now)), color = Soft, fontSize = 11.sp, maxLines = 1)
@@ -397,7 +418,7 @@ private fun ExpandedContent(
             modifier = Modifier.padding(start = 76.dp, top = 2.dp, bottom = 8.dp)
         )
         val pagerH = (pageHeights[pager.currentPage] ?: 200.dp).coerceIn(90.dp, maxPager)
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(pagerH)) { i ->
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(pagerH).flowIn(260)) { i ->
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp)
@@ -415,7 +436,7 @@ private fun ExpandedContent(
             }
         }
         // Крапки сторінок
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).flowIn(320), horizontalArrangement = Arrangement.Center) {
             pages.forEachIndexed { i, _ ->
                 val sel = pager.currentPage == i
                 val dw by animateDpAsState(if (sel) 16.dp else 6.dp, spring(stiffness = 600f), label = "dot")
@@ -425,6 +446,11 @@ private fun ExpandedContent(
                 )
             }
         }
+        // «Ручка» знизу: свайп угору ховає панель назад у краплю
+        Box(
+            Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).flowIn(360)
+                .size(28.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.22f))
+        )
     }
 }
 
@@ -668,7 +694,7 @@ private fun WidgetsPage(weather: WeatherState?, np: NowPlaying?, onClose: () -> 
         }
     }
     // Музика
-    np?.takeIf { it.title.isNotBlank() }?.let { NowPlayingCard(it) }
+    np?.takeIf { it.title.isNotBlank() }?.let { LensPlayerCard(it) }
 }
 
 @Composable

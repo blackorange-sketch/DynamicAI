@@ -459,8 +459,73 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     private val pkgChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "apps_changed_at") {
             Log.e("AppListVM", "package changed, refreshing")
-            refresh()
+            reloadFromSystem()
         }
+    }
+
+    // ── Миттєве оновлення списку після встановлення / видалення / оновлення ──
+    // Маніфестний PACKAGE_ADDED з Android 8 не доставляється, тож слухаємо LauncherApps (працює, поки живий лаунчер).
+    private val launcherApps = app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
+    private var pkgReloadJob: Job? = null
+
+    private fun onPackagesGone(pkgs: Collection<String>) {
+        if (pkgs.isEmpty()) return
+        pkgs.forEach { repo.forgetIcon(it) }
+        val set = pkgs.toSet()
+        val next = _apps.value.filterNot { it.packageName in set }
+        if (next.size != _apps.value.size) {
+            _apps.value = next
+            updateQuery("")
+        }
+        reloadFromSystem()
+    }
+
+    private fun onPackagesArrived(pkgs: Collection<String>) {
+        if (pkgs.isEmpty()) return
+        viewModelScope.launch {
+            var list = _apps.value
+            for (p in pkgs) {
+                val info = try { repo.loadApp(p) } catch (_: Throwable) { null }
+                list = list.filterNot { it.packageName == p }
+                if (info != null) list = list + info
+            }
+            _apps.value = list.sortedBy { it.label.lowercase() }
+            updateQuery("")
+            reloadFromSystem()
+        }
+    }
+
+    /** Повне перечитування без проміжного показу кешу (кеш міг ще містити видалений додаток). */
+    fun reloadFromSystem() {
+        pkgReloadJob?.cancel()
+        pkgReloadJob = viewModelScope.launch {
+            delay(400) // кілька подій поспіль (оновлення = remove+add) зливаються в одне перечитування
+            try {
+                val loaded = repo.loadInstalledApps()
+                _apps.value = loaded
+                lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
+                runtimePrefs.edit().putLong("apps_refreshed_at", System.currentTimeMillis()).apply()
+                refreshSmartFolders()
+                try { appsCache.save(loaded) } catch (_: Exception) {}
+                updateQuery("")
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private val launcherCallback = object : android.content.pm.LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: android.os.UserHandle) =
+            onPackagesGone(listOf(packageName))
+        override fun onPackageAdded(packageName: String, user: android.os.UserHandle) =
+            onPackagesArrived(listOf(packageName))
+        override fun onPackageChanged(packageName: String, user: android.os.UserHandle) =
+            onPackagesArrived(listOf(packageName))
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: android.os.UserHandle, replacing: Boolean) =
+            onPackagesArrived(packageNames.toList())
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: android.os.UserHandle, replacing: Boolean) {
+            if (!replacing) onPackagesGone(packageNames.toList())
+        }
+        override fun onPackagesSuspended(packageNames: Array<out String>, user: android.os.UserHandle) = reloadFromSystem()
+        override fun onPackagesUnsuspended(packageNames: Array<out String>, user: android.os.UserHandle) = reloadFromSystem()
     }
 
     init {
@@ -480,6 +545,9 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             Log.w("MNN_DL", "registerReceiver failed: ${t.message}")
         }
         runtimePrefs.registerOnSharedPreferenceChangeListener(pkgChangeListener)
+        try {
+            launcherApps?.registerCallback(launcherCallback, android.os.Handler(android.os.Looper.getMainLooper()))
+        } catch (t: Throwable) { Log.w("AppListVM", "LauncherApps callback: ${t.message}") }
         Log.d("APPINIT", "init start, RSS before everything")
         viewModelScope.launch {
             executor.flashlightOn.collect {
@@ -508,15 +576,19 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshIfStale() {
         val last = runtimePrefs.getLong("apps_refreshed_at", 0L)
-        if (System.currentTimeMillis() - last > 60_000L) {
+        // Підпис пакетів дешевий (без іконок), тож перевіряємо при кожному поверненні на головний екран
+        if (System.currentTimeMillis() - last > 1_500L) {
             // Повне перезавантаження (усі іконки) — лише якщо набір додатків справді змінився
             viewModelScope.launch {
                 val sig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 if (sig != 0 && sig == lastPackageSig && _apps.value.isNotEmpty()) {
                     runtimePrefs.edit().putLong("apps_refreshed_at", System.currentTimeMillis()).apply()
-                } else {
+                } else if (lastPackageSig == 0 || _apps.value.isEmpty()) {
                     lastPackageSig = sig
                     refresh()
+                } else {
+                    lastPackageSig = sig
+                    reloadFromSystem()
                 }
             }
         }
@@ -536,6 +608,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val loaded = repo.loadInstalledApps()
                 _apps.value = loaded
+                lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 refreshSmartFolders()
                 try { appsCache.save(loaded) } catch (_: Exception) {}
                 updateQuery("")
@@ -1061,6 +1134,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         try { getApplication<Application>().unregisterReceiver(downloadReceiver) } catch (_: Throwable) {}
+        try { launcherApps?.unregisterCallback(launcherCallback) } catch (_: Throwable) {}
         llm.close()
         tts.shutdown()
         super.onCleared()

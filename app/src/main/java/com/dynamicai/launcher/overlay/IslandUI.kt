@@ -631,33 +631,10 @@ private fun WidgetsPage(weather: WeatherState?, np: NowPlaying?, onClose: () -> 
         }
     }.value
 
-    // Погода
+    // Погода — крива прогнозу зі «скрабом»
     (weather as? WeatherState.Data)?.let { w ->
-        Section {
-            Column(Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(w.icon, fontSize = 26.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("${w.tempC}° · ${w.description}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${w.tempMin}°…${w.tempMax}° · відчувається ${w.feelsLike}°", color = Soft, fontSize = 11.sp, maxLines = 1)
-                    }
-                }
-                if (w.forecast.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        w.forecast.take(5).forEach { d ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(d.dayName.take(3), color = Soft, fontSize = 10.sp)
-                                Text(d.icon, fontSize = 16.sp)
-                                Text("${d.tempMax}°", color = Color.White, fontSize = 11.sp)
-                                Text("${d.tempMin}°", color = Soft, fontSize = 10.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        WeatherCurveCard(w, AppTheme.colors.accent)
+        Spacer(Modifier.height(8.dp))
     }
     // Події
     Section {
@@ -681,9 +658,10 @@ private fun WidgetsPage(weather: WeatherState?, np: NowPlaying?, onClose: () -> 
     }
     // Пристрій
     stats?.let { st ->
+        LiquidBatteryCard(st.batteryPct, st.charging, AppTheme.colors.accent, AppTheme.colors.danger, AppTheme.colors.success)
+        Spacer(Modifier.height(8.dp))
         Section {
             Column(Modifier.padding(12.dp)) {
-                MiniBar("Заряд", "${st.batteryPct}%" + if (st.charging) " ⚡" else "", st.batteryPct / 100f)
                 MiniBar("Пам'ять", "${st.ramUsedMb / 1024f}".take(4) + " / ${st.ramTotalMb / 1024} ГБ", if (st.ramTotalMb > 0) st.ramUsedMb.toFloat() / st.ramTotalMb else 0f)
                 MiniBar("Сховище", "${st.storageUsedGb.toInt()} / ${st.storageTotalGb.toInt()} ГБ", if (st.storageTotalGb > 0) st.storageUsedGb / st.storageTotalGb else 0f)
             }

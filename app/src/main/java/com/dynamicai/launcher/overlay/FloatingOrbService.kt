@@ -77,6 +77,8 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     private var isThinking by mutableStateOf(false)
     private var mood by mutableStateOf(BuddyMood.IDLE)
     private var micLevel by mutableFloatStateOf(0f)
+    /** Розпізнаний на льоту текст для голосової краплі. */
+    private var heardText by mutableStateOf("")
     private var lastActive = System.currentTimeMillis()
     private var moodJob: Job? = null
     /** Стиль: острівець угорі біля камери або плаваючий персонаж. */
@@ -201,7 +203,9 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                                     ?.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                             },
                             onWindowSize = { w, h -> setIslandWindow(w.value, h.value) },
-                            openOffsetY = openOffsetDp().dp
+                            openOffsetY = openOffsetDp().dp,
+                            heard = { heardText },
+                            onStopVoice = { try { speechRecognizer?.stopListening() } catch (_: Throwable) {} }
                         )
                     } else FloatingOrb(
                         isExpanded = isExpanded,
@@ -520,6 +524,7 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     moodJob?.cancel()
+                    heardText = ""
                     mood = BuddyMood.LISTEN
                 }
                 override fun onBeginningOfSpeech() {
@@ -543,13 +548,17 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
                     if (text.isNotBlank()) processQuery(text) else mood = BuddyMood.IDLE
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        ?.takeIf { it.isNotBlank() }?.let { heardText = it }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uk-UA")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, OfflineSpeech.preferOffline(this@FloatingOrbService))
         }
         speechRecognizer?.startListening(intent)

@@ -105,6 +105,26 @@ class AppRepository(private val context: Context) {
         result.sortedBy { it.label.lowercase() }
     }
 
+    /** Один додаток (для миттєвої вставки після встановлення). null — якщо в нього немає іконки в меню. */
+    suspend fun loadApp(pkg: String): AppInfo? = withContext(Dispatchers.IO) {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            setPackage(pkg)
+        }
+        val ri = try { pm.queryIntentActivities(intent, PackageManager.MATCH_ALL).firstOrNull() } catch (_: Throwable) { null }
+            ?: return@withContext null
+        val appInfo = ri.activityInfo?.applicationInfo ?: return@withContext null
+        iconCache.remove(pkg)
+        val icon = try { pm.getApplicationIcon(pkg) } catch (_: Throwable) { pm.defaultActivityIcon }
+        val bmp = try { icon.toBitmap(128, 128) } catch (_: Throwable) { null }
+        AppInfo(
+            ri.loadLabel(pm).toString(), pkg, placeholderIcon,
+            (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0, bmp, mapCategory(appInfo.category)
+        )
+    }
+
+    fun forgetIcon(pkg: String) { iconCache.remove(pkg) }
+
     private fun loadIconOnly(packageName: String): Drawable {
         iconCache.get(packageName)?.let { return it }
         val icon = try {

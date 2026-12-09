@@ -481,6 +481,9 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
         reloadFromSystem()
     }
 
+    /** Пакети, чиї іконки треба перечитати при наступному перевантаженні (оновлені / змінені). */
+    private val pendingIconRefresh = java.util.Collections.synchronizedSet(HashSet<String>())
+
     private fun onPackagesArrived(pkgs: Collection<String>) {
         if (pkgs.isEmpty()) return
         viewModelScope.launch {
@@ -492,7 +495,6 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             }
             _apps.value = list.sortedBy { it.label.lowercase() }
             updateQuery("")
-            reloadFromSystem()
         }
     }
 
@@ -502,7 +504,9 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
         pkgReloadJob = viewModelScope.launch {
             delay(400) // кілька подій поспіль (оновлення = remove+add) зливаються в одне перечитування
             try {
-                val loaded = repo.loadInstalledApps()
+                // Іконки незмінених додатків беремо готовими — перечитуємо лише нові/оновлені
+                val force = synchronized(pendingIconRefresh) { pendingIconRefresh.toSet().also { pendingIconRefresh.clear() } }
+                val loaded = repo.loadInstalledApps(_apps.value.associateBy { it.packageName }, force)
                 _apps.value = loaded
                 lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 runtimePrefs.edit().putLong("apps_refreshed_at", System.currentTimeMillis()).apply()
@@ -607,9 +611,9 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 updateQuery("")
             }
 
-            // 2. Паралельно оновлюємо повний список
+            // 2. Повний список; іконки з кешованого кроку щойно прочитані з системи — повторно не вантажимо
             try {
-                val loaded = repo.loadInstalledApps()
+                val loaded = repo.loadInstalledApps(cached.associateBy { it.packageName })
                 _apps.value = loaded
                 lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 refreshSmartFolders()

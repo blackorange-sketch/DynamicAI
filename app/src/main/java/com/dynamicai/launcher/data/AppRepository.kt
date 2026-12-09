@@ -81,10 +81,14 @@ class AppRepository(private val context: Context) {
     suspend fun packageSignature(): Int = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
         pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            .joinToString(",") { it.activityInfo?.packageName.orEmpty() }.hashCode()
+            .mapNotNull { it.activityInfo?.packageName }.distinct().sorted().joinToString(",").hashCode()   // порядок від системи не гарантований
     }
 
-    suspend fun loadInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
+    /**
+     * [reuse] — уже завантажені додатки: їхні іконки беремо готовими (крім пакетів із [force]).
+     * Повне перевантаження всіх ~300 іконок створювало десятки МБ нових бітмапів за раз.
+     */
+    suspend fun loadInstalledApps(reuse: Map<String, AppInfo> = emptyMap(), force: Set<String> = emptySet()): List<AppInfo> = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
@@ -105,8 +109,11 @@ class AppRepository(private val context: Context) {
         val result = coroutineScope {
             unique.map { r ->
                 async(ioLimited) {
-                    val icon = try { pm.getApplicationIcon(r.pkg) } catch (_: Throwable) { pm.defaultActivityIcon }
-                    val bmp = try { icon.toBitmap(128, 128) } catch (_: Throwable) { null }
+                    val old = reuse[r.pkg]?.takeIf { r.pkg !in force && it.bitmap != null }
+                    val bmp = old?.bitmap ?: run {
+                        val icon = try { pm.getApplicationIcon(r.pkg) } catch (_: Throwable) { pm.defaultActivityIcon }
+                        try { icon.toBitmap(128, 128) } catch (_: Throwable) { null }
+                    }
                     AppInfo(r.label, r.pkg, placeholderIcon, r.isSystem, bmp, r.category)
                 }
             }.awaitAll()

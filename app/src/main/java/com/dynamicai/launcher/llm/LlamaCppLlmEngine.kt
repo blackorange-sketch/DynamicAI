@@ -54,11 +54,12 @@ class LlamaCppLlmEngine(private val context: Context) : LlmEngine {
             }
             val s = SettingsStorage(context).load()
             val threads = s.llamaThreads.coerceIn(1, 8)
+            val batchThreads = if (s.llamaBatchThreads > 0) s.llamaBatchThreads.coerceIn(1, 8) else threads
             val ctx = s.llamaContext.coerceIn(1024, 16384)
             val t0 = System.currentTimeMillis()
-            Log.e(TAG, "Loading ${file.name} (${file.length() / 1_000_000} MB), threads=$threads, ctx=$ctx")
+            Log.e(TAG, "Loading ${file.name} (${file.length() / 1_000_000} MB), threads=$threads/$batchThreads, ctx=$ctx")
             val h = try {
-                nativeLock.withLock { LlamaCppNative.nativeLoad(file.absolutePath.toByteArray(), ctx, threads) }
+                nativeLock.withLock { LlamaCppNative.nativeLoad(file.absolutePath.toByteArray(), ctx, threads, batchThreads) }
             } catch (t: Throwable) {
                 lastError = "nativeLoad: ${t.message}"
                 Log.e(TAG, lastError, t)

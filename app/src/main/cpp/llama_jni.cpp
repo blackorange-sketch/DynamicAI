@@ -31,6 +31,9 @@ struct Engine {
     int n_batch = 512;
     std::string tmpl;            // model's built-in chat template (may be empty)
     std::atomic<bool> stop{false};
+    // Tokens whose K/V currently sit in the context (prompt + generated). The next request
+    // reuses the longest common prefix — the system prompt is not processed again.
+    std::vector<llama_token> cached;
 };
 
 bool g_backend_ready = false;
@@ -136,7 +139,7 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_dynamicai_launcher_llm_LlamaCppNative_nativeLoad(JNIEnv * env, jobject, jbyteArray jpath,
-                                                          jint n_ctx, jint n_threads) {
+                                                          jint n_ctx, jint n_threads, jint n_threads_batch) {
     if (!g_backend_ready) {
         llama_log_set(log_cb, nullptr);
         llama_backend_init();
@@ -165,7 +168,8 @@ Java_com_dynamicai_launcher_llm_LlamaCppNative_nativeLoad(JNIEnv * env, jobject,
     cparams.n_batch = static_cast<uint32_t>(e->n_batch);
     cparams.n_ubatch = static_cast<uint32_t>(e->n_batch);
     cparams.n_threads = n_threads > 0 ? n_threads : 4;
-    cparams.n_threads_batch = cparams.n_threads;
+    // Prompt processing is compute-bound and may use a different number of cores than token generation.
+    cparams.n_threads_batch = n_threads_batch > 0 ? n_threads_batch : cparams.n_threads;
     cparams.no_perf = true;
     e->ctx = llama_init_from_model(model, cparams);
     if (e->ctx == nullptr) {
@@ -182,8 +186,8 @@ Java_com_dynamicai_launcher_llm_LlamaCppNative_nativeLoad(JNIEnv * env, jobject,
 
     char desc[256] = {0};
     llama_model_desc(model, desc, sizeof(desc));
-    LOGI("model loaded: %s, n_ctx=%d, threads=%d, template=%s", desc, e->n_ctx, cparams.n_threads,
-         e->tmpl.empty() ? "none" : "yes");
+    LOGI("model loaded: %s, n_ctx=%d, threads=%d/%d, template=%s", desc, e->n_ctx, cparams.n_threads,
+         cparams.n_threads_batch, e->tmpl.empty() ? "none" : "yes");
     return reinterpret_cast<jlong>(e);
 }
 
@@ -220,16 +224,34 @@ Java_com_dynamicai_launcher_llm_LlamaCppNative_nativeGenerate(JNIEnv * env, jobj
         tokens.swap(cut);
     }
 
-    llama_memory_clear(llama_get_memory(e->ctx), true);
+    // Prefix reuse: keep the K/V of the part identical to the previous request and drop the rest.
+    // At least the last token is always decoded again — its logits start the reply.
+    llama_memory_t mem = llama_get_memory(e->ctx);
+    size_t keep = 0;
+    {
+        const size_t lim = std::min(e->cached.size(), tokens.size());
+        while (keep < lim && e->cached[keep] == tokens[keep]) keep++;
+        if (keep >= tokens.size()) keep = tokens.size() - 1;
+    }
+    // Recurrent / hybrid (Qwen3.5, LFM) and some SWA caches cannot drop a tail: then start clean.
+    if (keep == 0 || !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(keep), -1)) {
+        llama_memory_clear(mem, true);
+        keep = 0;
+    }
+    e->cached.assign(tokens.begin(), tokens.begin() + static_cast<long>(keep));
+    LOGI("prompt %zu tokens, reused %zu from cache", tokens.size(), keep);
 
-    // Prompt processing in chunks of n_batch.
-    for (size_t i = 0; i < tokens.size(); i += static_cast<size_t>(e->n_batch)) {
+    // Prompt processing in chunks of n_batch (only the part that is not cached).
+    for (size_t i = keep; i < tokens.size(); i += static_cast<size_t>(e->n_batch)) {
         const int n = static_cast<int>(std::min(tokens.size() - i, static_cast<size_t>(e->n_batch)));
         const int rc = llama_decode(e->ctx, llama_batch_get_one(tokens.data() + i, n));
         if (rc != 0) {
             LOGE("prompt decode failed rc=%d", rc);
+            llama_memory_clear(mem, true);
+            e->cached.clear();
             return e->stop.load() ? 0 : -4;
         }
+        e->cached.insert(e->cached.end(), tokens.begin() + static_cast<long>(i), tokens.begin() + static_cast<long>(i + n));
     }
 
     // Sampler chain.
@@ -277,8 +299,12 @@ Java_com_dynamicai_launcher_llm_LlamaCppNative_nativeGenerate(JNIEnv * env, jobj
         }
         if (llama_decode(e->ctx, llama_batch_get_one(&tok, 1)) != 0) {
             if (!e->stop.load()) LOGE("token decode failed");
+            // State of the last batch is uncertain — do not trust the cache next time.
+            llama_memory_clear(mem, true);
+            e->cached.clear();
             break;
         }
+        e->cached.push_back(tok);
         n_past++;
     }
     llama_sampler_free(smpl);

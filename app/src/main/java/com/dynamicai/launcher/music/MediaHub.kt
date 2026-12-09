@@ -58,9 +58,11 @@ object MediaHub {
     private val main = Handler(Looper.getMainLooper())
 
     private val cb = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) = refresh()
+        // Метадані (з великою обкладинкою) і черга передаються копією через IPC при кожному читанні —
+        // тож беремо їх лише коли вони справді змінились, а не на кожне оновлення позиції
+        override fun onMetadataChanged(metadata: MediaMetadata?) { curMeta = metadata; metaFetched = true; refresh() }
         override fun onPlaybackStateChanged(state: PlaybackState?) = refresh()
-        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) = refresh()
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) { curQueue = queue; queueFetched = true; refresh() }
         override fun onSessionDestroyed() { pick() }
     }
 
@@ -93,29 +95,61 @@ object MediaHub {
         if (best?.sessionToken != controller?.sessionToken) {
             try { controller?.unregisterCallback(cb) } catch (_: Throwable) {}
             controller = best
+            metaFetched = false; queueFetched = false; curMeta = null; curQueue = null
             try { best?.registerCallback(cb, main) } catch (_: Throwable) {}
         }
         refresh()
     }
 
+    private var lastArtKey: String? = null
+    private var curMeta: MediaMetadata? = null
+    private var metaFetched = false
+    private var curQueue: List<MediaSession.QueueItem>? = null
+    private var queueFetched = false
+    private var lastArt: android.graphics.Bitmap? = null
+    private val queueIcons = object : LinkedHashMap<Pair<Long, Int>, android.graphics.Bitmap>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Long, Int>, android.graphics.Bitmap>?) = size > 60
+    }
+
+    private fun shrink(b: android.graphics.Bitmap, max: Int): android.graphics.Bitmap {
+        val m = maxOf(b.width, b.height)
+        if (m <= max) return b
+        val k = max.toFloat() / m
+        return try { android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) } catch (_: Throwable) { b }
+    }
+
+    /** Звільнити кеші картинок (лаунчер пішов у фон / системі бракує пам'яті). */
+    fun trimMemory() { queueIcons.clear() }
+
     private fun refresh() {
         val c = controller
         if (c == null) { _state.value = null; return }
-        val md = c.metadata
+        if (!metaFetched) { curMeta = try { c.metadata } catch (_: Throwable) { null }; metaFetched = true }
+        val md = curMeta
         val ps = c.playbackState
         val title = (md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: md?.getString(MediaMetadata.METADATA_KEY_TITLE)).orEmpty()
         val artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)).orEmpty()
-        val art = md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        // Обкладинка з плеєра буває 1000–3000 px (до 30 МБ): тримаємо зменшену копію, одну на трек
+        val rawArt = md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        // getMetadata() щоразу повертає нову копію через IPC — тож порівнюємо трек і розмір, а не об'єкт
+        val artKey = rawArt?.let { "${c.packageName}|$title|$artist|${it.width}x${it.height}" }
+        val art = if (rawArt == null) null else if (artKey == lastArtKey) lastArt else {
+            lastArtKey = artKey
+            lastArt = shrink(rawArt, 384)
+            lastArt
+        }
         val playing = ps?.state == PlaybackState.STATE_PLAYING || ps?.state == PlaybackState.STATE_BUFFERING
         val queue = try {
-            c.queue?.take(60)?.map {
+            if (!queueFetched) { curQueue = try { c.queue } catch (_: Throwable) { null }; queueFetched = true }
+            curQueue?.take(40)?.map {
+                val icon = it.description.iconBitmap
                 QueueEntry(
                     it.queueId,
                     it.description.title?.toString().orEmpty(),
                     it.description.subtitle?.toString().orEmpty(),
-                    it.description.iconBitmap
+                    icon?.let { b -> queueIcons.getOrPut(it.queueId to b.generationId) { shrink(b, 96) } }
                 )
             } ?: emptyList()
         } catch (_: Throwable) { emptyList() }

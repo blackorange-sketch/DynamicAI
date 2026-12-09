@@ -194,7 +194,7 @@ class FloatingDockService : Service() {
 
             scope.launch {
                 try {
-                    apps = repo.loadInstalledApps()
+                    apps = AppRepository.sharedOrLoad(applicationContext)
                     rebuildContent()
                     log("apps loaded: ${apps.size}")
                 } catch (t: Throwable) {

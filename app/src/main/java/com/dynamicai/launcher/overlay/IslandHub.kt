@@ -77,6 +77,7 @@ object IslandHub {
     val battery: StateFlow<BatteryInfo?> = _battery.asStateFlow()
 
     private val iconCache = LruCache<String, Bitmap>(48)
+    fun trimMemory() = iconCache.evictAll()
     private var peekSeq = 0L
     private var lowWarned = false
 

@@ -135,17 +135,27 @@ internal fun GgufModelsCard(
                 }
             }
             Text(
-                "Порада: Q4_K_M або Q4_0, до 4B параметрів. Моделі з «thinking» (Qwen3) працюють у режимі /no_think.",
+                "Порада: Q4_K_M або Q4_0, до 4B параметрів. «Роздуми» моделей (Qwen3, Qwen3.5, LFM3) вимикаються автоматично.",
                 color = AppTheme.colors.textMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
             )
 
             Spacer(Modifier.height(12.dp))
-            Text("Потоки CPU", color = AppTheme.colors.textSecondary, fontSize = 12.sp)
+            Text("Потоки генерації", color = AppTheme.colors.textSecondary, fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(2, 4, 6, 8).forEach { n ->
+                listOf(3, 4, 5, 6, 8).forEach { n ->
                     LlmBackendChip("$n", n.toString(), settings.llamaThreads.toString()) {
                         onSettingsChange(settings.copy(llamaThreads = n))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Потоки обробки запиту", color = AppTheme.colors.textSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Як генерація", 5 to "5", 6 to "6", 8 to "8").forEach { (n, label) ->
+                    LlmBackendChip(label, n.toString(), settings.llamaBatchThreads.toString()) {
+                        onSettingsChange(settings.copy(llamaBatchThreads = n))
                     }
                 }
             }
@@ -160,7 +170,7 @@ internal fun GgufModelsCard(
                 }
             }
             Text(
-                "Зміни застосуються після перезапуску рушія. 4 потоки — оптимально для Snapdragon 8 Gen 2.",
+                "Зміни застосуються після перезапуску рушія. 5 потоків — усі швидкі ядра Snapdragon 8 Gen 2; енергоощадні ядра зазвичай лише сповільнюють генерацію. Спільний початок запиту (системний промпт) кешується між питаннями.",
                 color = AppTheme.colors.textMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
             )
 

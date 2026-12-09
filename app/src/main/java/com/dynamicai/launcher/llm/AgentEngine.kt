@@ -405,7 +405,7 @@ class AgentEngine(private val context: Context, private val llm: LlmEngine?) {
                 }
                 toolCall.startsWith("openApp") -> {
                     val appName = getArg(toolCall, "name")
-                    val apps = appRepo.loadInstalledApps()
+                    val apps = AppRepository.sharedOrLoad(context)
                     val app = apps.find { it.label.contains(appName, ignoreCase = true) }
                     if (app != null) {
                         if (appRepo.launchApp(app.packageName)) "Відкриваю ${app.label}" else "Не вдалося відкрити ${app.label}"

@@ -48,7 +48,7 @@ object LlamaCppNative {
         }
     }
 
-    external fun nativeLoad(path: ByteArray, nCtx: Int, nThreads: Int): Long
+    external fun nativeLoad(path: ByteArray, nCtx: Int, nThreads: Int, nThreadsBatch: Int): Long
     external fun nativeGenerate(
         handle: Long, prompt: ByteArray, maxTokens: Int, temperature: Float,
         useTemplate: Boolean, callback: TokenCallback

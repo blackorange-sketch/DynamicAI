@@ -123,7 +123,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     val downloadProgress: StateFlow<ModelDownloader.Progress?> = _downloadProgress.asStateFlow()
     val chatEngine by lazy { getSharedChatEngine(app) }
 
-    private val _apps = MutableStateFlow<List<AppInfo>>(emptyList())
+    // Спільний на весь процес список (док, пошук, голос беруть його ж, а не вантажать свої копії іконок)
+    private val _apps = AppRepository.shared
     val apps: StateFlow<List<AppInfo>> = _apps.asStateFlow()
 
     private val _contacts = MutableStateFlow<List<ContactInfo>>(emptyList())

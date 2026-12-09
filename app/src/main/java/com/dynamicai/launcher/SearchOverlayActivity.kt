@@ -151,7 +151,7 @@ private fun OverlaySearchScreen(onClose: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        apps = try { repo.loadInstalledApps() } catch (_: Throwable) { emptyList() }
+        apps = try { com.dynamicai.launcher.data.AppRepository.sharedOrLoad(ctx) } catch (_: Throwable) { emptyList() }
         if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
         ) {

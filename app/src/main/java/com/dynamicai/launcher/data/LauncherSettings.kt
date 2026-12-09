@@ -58,7 +58,8 @@ data class LauncherSettings(
     val appTheme: String = "glass_dark", // "glass_dark" | "glass_light"
     // LiteRT GPU (експериментальні): точність активацій, speculative decoding, окремий кеш
     val litertActivation: String = "default",  // "default" | "float32" | "float16"
-    val llamaThreads: Int = 4,                 // llama.cpp: потоки CPU (2–8)
+    val llamaThreads: Int = 5,                 // llama.cpp: потоки генерації (5 = усі швидкі ядра 8 Gen 2)
+    val llamaBatchThreads: Int = 0,            // llama.cpp: потоки обробки запиту (0 = як для генерації)
     val llamaContext: Int = 4096,              // llama.cpp: розмір контексту в токенах
     val litertMtp: String = "default",         // "default" | "on" | "off"
     val litertSeparateCache: Boolean = false,
@@ -156,7 +157,9 @@ class SettingsStorage(context: Context) {
         browserSuggest = prefs.getBoolean("browserSuggest", false),
             appTheme = prefs.getString("appTheme", "glass_dark") ?: "glass_dark",
             litertActivation = prefs.getString("litertActivation", "default") ?: "default",
-            llamaThreads = prefs.getInt("llamaThreads", 4),
+            // Новий ключ: старе збережене «4» не має перекривати нове значення за замовчуванням
+            llamaThreads = prefs.getInt("llamaThreads2", 5),
+            llamaBatchThreads = prefs.getInt("llamaBatchThreads", 0),
             llamaContext = prefs.getInt("llamaContext", 4096),
             litertMtp = prefs.getString("litertMtp", "default") ?: "default",
             litertSeparateCache = prefs.getBoolean("litertSeparateCache", false),
@@ -255,7 +258,8 @@ class SettingsStorage(context: Context) {
             .putBoolean("browserSuggest", s.browserSuggest)
             .putString("appTheme", s.appTheme)
             .putString("litertActivation", s.litertActivation)
-            .putInt("llamaThreads", s.llamaThreads)
+            .putInt("llamaThreads2", s.llamaThreads)
+            .putInt("llamaBatchThreads", s.llamaBatchThreads)
             .putInt("llamaContext", s.llamaContext)
             .putString("litertMtp", s.litertMtp)
             .putBoolean("litertSeparateCache", s.litertSeparateCache)

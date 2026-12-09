@@ -8,7 +8,7 @@ import org.json.JSONObject
 class AppsCache(context: Context) {
     private val prefs = context.getSharedPreferences("dynamicai_apps_cache", Context.MODE_PRIVATE)
 
-    data class CachedApp(val label: String, val packageName: String, val isSystem: Boolean)
+    data class CachedApp(val label: String, val packageName: String, val isSystem: Boolean, val category: String = "")
 
     fun save(apps: List<AppInfo>) {
         try {
@@ -18,6 +18,7 @@ class AppsCache(context: Context) {
                     put("label", a.label)
                     put("pkg", a.packageName)
                     put("sys", a.isSystem)
+                    put("cat", a.category)
                 })
             }
             prefs.edit().putString("items", arr.toString())
@@ -35,7 +36,8 @@ class AppsCache(context: Context) {
                 CachedApp(
                     label = o.getString("label"),
                     packageName = o.getString("pkg"),
-                    isSystem = o.optBoolean("sys", false)
+                    isSystem = o.optBoolean("sys", false),
+                    category = o.optString("cat", "")
                 )
             }
         } catch (_: Exception) { emptyList() }

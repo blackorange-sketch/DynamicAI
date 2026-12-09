@@ -24,14 +24,22 @@ import androidx.compose.ui.graphics.Color
 fun MainBackground(settings: LauncherSettings) {
     val ctx = LocalContext.current
 
-    var customBg by remember(settings.backgroundImageUri, settings.wallpaperBlurRadius > 0) {
+    val blur = settings.wallpaperBlurRadius
+    val dm = ctx.resources.displayMetrics
+    // Стан не скидається при зміні розмиття — нове зображення просто замінює старе (без чорного кадру)
+    var customBg by remember(settings.backgroundImageUri) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    LaunchedEffect(settings.backgroundImageUri, settings.wallpaperBlurRadius > 0) {
-        customBg = if (settings.backgroundImageUri.isNotBlank()) {
-            // Розмите фото не потребує повної роздільності: 1/3 ширини — у ~9 разів менше пам'яті
-            CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, if (settings.wallpaperBlurRadius > 0) 360 else 1080)
-        } else null
+    LaunchedEffect(settings.backgroundImageUri, blur) {
+        // Повзунок розмиття: перераховуємо, коли користувач зупинився
+        if (customBg != null) kotlinx.coroutines.delay(150)
+        customBg = when {
+            settings.backgroundImageUri.isBlank() -> null
+            // Розмите фото готується один раз (CPU, мала роздільність) — без розмиття відеочипом на кожен кадр
+            blur > 0 -> CustomBackgroundLoader.loadBlurred(settings.backgroundImageUri, blur, dm.widthPixels, dm.density)
+                ?: CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, 1080)
+            else -> CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, 1080)
+        }
     }
 
     // Жива аврора поверх шпалер (за бажанням у налаштуваннях)
@@ -50,12 +58,9 @@ fun MainBackground(settings: LauncherSettings) {
                 bitmap = customBg!!,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(
-                        radius = settings.wallpaperBlurRadius.dp,
-                        edgeTreatment = BlurredEdgeTreatment.Unbounded
-                    )
+                // Мала розмита картинка розтягується з білінійною фільтрацією — на око як повна
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

@@ -73,7 +73,8 @@ fun SystemWidget(size: String, onLongPress: () -> Unit, modifier: Modifier = Mod
     LaunchedWhileStarted {
         while (true) {
             s = try { SystemStats.snapshot(ctx) } catch (_: Throwable) { s }
-            delay(3000)
+            // Раз на 5 с: читання ЦП іде через Shizuku (окремий процес shell на кожен знімок)
+            delay(5000)
         }
     }
 
@@ -143,7 +144,8 @@ private fun SystemDetailsDialog(snap: SystemStats.Snapshot?, onDismiss: () -> Un
             while (true) {
                 rows = if (tab == 0) SystemStats.topMemory(ctx) else SystemStats.topCpu(ctx)
                 loaded = true
-                delay(4000)
+                // top/dumpsys самі важкі (і потрапляють у власні ж виміри) — не частіше ніж раз на 6 с
+                delay(6000)
             }
         } else {
             rows = if (tab == 2) SystemStats.storageByApp(ctx) else SystemStats.screenTime(ctx)

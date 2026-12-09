@@ -700,7 +700,7 @@ private fun WidgetsPage(weather: WeatherState?, np: NowPlaying?, onClose: () -> 
     val stats = produceState<com.dynamicai.launcher.system.SystemStats.Snapshot?>(null) {
         while (isActive) {
             value = try { com.dynamicai.launcher.system.SystemStats.snapshot(ctx) } catch (_: Throwable) { null }
-            delay(3000)
+            delay(5000)
         }
     }.value
 

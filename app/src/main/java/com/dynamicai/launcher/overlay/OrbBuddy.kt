@@ -122,7 +122,7 @@ fun OrbBuddy(
     LaunchedEffect(mood) {
         if (mood == BuddyMood.SLEEP) {
             // У сні — лише повільна зміна «z», раз на 0.7 с
-            while (isActive) { delay(700); zTick++ }
+            while (isActive) { OverlayVisibility.awaitVisible(); delay(1000); zTick++ }
         } else {
             var start = withFrameMillis { it } - (time * 1000).toLong()
             // У спокої дихання й погляд — ~30 к/с замість 120. Пауза через delay, а не пропуск кадрів:
@@ -134,7 +134,8 @@ fun OrbBuddy(
                     start = withFrameMillis { it } - (time * 1000).toLong()
                 }
                 withFrameMillis { now -> time = (now - start) / 1000f }
-                if (idle) delay(33)
+                // ~15 к/с: повільному диханню вистачає, а кожен кадр острова — це ще й перекомпонування екрана системою
+                if (idle) delay(66)
             }
         }
     }
@@ -145,6 +146,7 @@ fun OrbBuddy(
         if (mood == BuddyMood.SLEEP || mood == BuddyMood.HAPPY || mood == BuddyMood.ERROR) return@LaunchedEffect
         while (isActive) {
             delay(Random.nextLong(2200, 5200))
+            OverlayVisibility.awaitVisible()
             blink.animateTo(0.05f, tween(70))
             blink.animateTo(1f, tween(110))
             if (Random.nextInt(5) == 0) { // інколи подвійне
@@ -160,6 +162,7 @@ fun OrbBuddy(
         when (mood) {
             BuddyMood.IDLE -> while (isActive) {
                 delay(Random.nextLong(1500, 3800))
+                OverlayVisibility.awaitVisible()
                 val tx = if (Random.nextInt(3) == 0) 0f else Random.nextFloat() * 2f - 1f
                 val ty = Random.nextFloat() * 1.2f - 0.6f
                 launch { lookX.animateTo(tx, spring(dampingRatio = 0.7f, stiffness = 120f)) }
@@ -207,6 +210,7 @@ fun OrbBuddy(
         delay(Random.nextLong(2500, 5000))
         val bag = listOf(Gesture.YAWN, Gesture.WINK, Gesture.WIGGLE, Gesture.LOOK_AROUND, Gesture.LOOK_AROUND, Gesture.HOP, Gesture.STRETCH)
         while (isActive) {
+            OverlayVisibility.awaitVisible()
             if (gesture == Gesture.NONE) play(bag.random())
             delay(Random.nextLong(6000, 13000))
         }

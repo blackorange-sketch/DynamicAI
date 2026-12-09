@@ -804,11 +804,14 @@ private fun stateColor(voiceState: VoiceState, c: AppColors): Color = when (voic
 
 @Composable
 fun AuroraBackground(voiceState: VoiceState, modifier: Modifier = Modifier) {
-    val tr = rememberInfiniteTransition(label = "aurora")
-    val phase by tr.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart), label = "phase"
-    )
+    // Цикл 24 с — повільний рух; ~30 к/с замість 120 на весь екран (на око те саме, RenderThread у 4 рази легший)
+    val phase by androidx.compose.runtime.produceState(0f) {
+        val start = androidx.compose.runtime.withFrameMillis { it }
+        while (true) {
+            androidx.compose.runtime.withFrameMillis { value = ((it - start) % 24000L) / 24000f }
+            kotlinx.coroutines.delay(33)
+        }
+    }
     val stateTint by animateColorAsState(stateColor(voiceState, AppTheme.colors), tween(1200), label = "auroraTint")
     val second = AppTheme.colors.accent
     val third = AppTheme.colors.pink

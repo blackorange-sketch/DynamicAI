@@ -12,6 +12,7 @@ class DynamicApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        startTick()
         MemLog.note(this, "APP_START")
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
@@ -66,6 +67,16 @@ class DynamicApp : Application() {
             } catch (_: Throwable) {}
         }
     }
+
+    // Раз на 10 хв — запис у журнал: видно фонове навантаження ЦП (cpu=…) між подіями
+    private val tickHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val tick = object : Runnable {
+        override fun run() {
+            try { MemLog.note(this@DynamicApp, "TICK") } catch (_: Throwable) {}
+            tickHandler.postDelayed(this, 10 * 60_000L)
+        }
+    }
+    private fun startTick() { tickHandler.postDelayed(tick, 10 * 60_000L) }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

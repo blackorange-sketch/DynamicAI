@@ -20,6 +20,45 @@ object MemLog {
     private const val MAX_LINES = 60
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    // ── Процесор ──
+    private var prevCpuTicks = 0L
+    private var prevCpuAt = 0L
+
+    /** utime+stime з /proc/<stat> (поля 14 і 15, у тіках по 10 мс). */
+    private fun ticksOf(statLine: String): Pair<String, Long>? {
+        val l = statLine.indexOf('('); val r = statLine.lastIndexOf(')')
+        if (l < 0 || r < 0) return null
+        val name = statLine.substring(l + 1, r)
+        val f = statLine.substring(r + 2).split(' ')
+        // після «)» поле 3 має індекс 0 → utime (14) = 11, stime (15) = 12
+        val u = f.getOrNull(11)?.toLongOrNull() ?: return null
+        val s = f.getOrNull(12)?.toLongOrNull() ?: return null
+        return name to (u + s)
+    }
+
+    /** Середнє навантаження процесу (% одного ядра) від попереднього знімка. */
+    private fun cpuSincePrev(): String = try {
+        val t = ticksOf(File("/proc/self/stat").readText())?.second ?: 0L
+        val now = android.os.SystemClock.elapsedRealtime()
+        val res = if (prevCpuAt == 0L || now - prevCpuAt < 500) "-" else
+            "${(t - prevCpuTicks) * 10 * 100 / (now - prevCpuAt)}%"
+        prevCpuTicks = t; prevCpuAt = now
+        res
+    } catch (_: Throwable) { "-" }
+
+    /** Найважчі потоки процесу за час його життя (секунди ЦП). */
+    fun threadCpu(): String = try {
+        val rows = File("/proc/self/task").listFiles().orEmpty().mapNotNull { d ->
+            try { ticksOf(File(d, "stat").readText()) } catch (_: Throwable) { null }
+        }
+        // Однойменні потоки (пули корутин тощо) складаємо разом
+        val byName = rows.groupBy { it.first.replace(Regex("[-#]?\\d+$"), "") }
+            .mapValues { (_, v) -> v.sumOf { it.second } }
+            .entries.sortedByDescending { it.value }
+        val total = byName.sumOf { it.value }.coerceAtLeast(1)
+        byName.take(14).joinToString("\n") { (n, t) -> "  %-28s %7.1f с  %4.1f%%".format(n, t / 100.0, t * 100.0 / total) }
+    } catch (t: Throwable) { "  (недоступно: ${t.message})" }
+
     fun snapshot(ctx: Context): String {
         val mi = Debug.MemoryInfo()
         Debug.getMemoryInfo(mi)
@@ -27,7 +66,7 @@ object MemLog {
         val javaUsed = (rt.totalMemory() - rt.freeMemory()) shr 20
         val native = Debug.getNativeHeapAllocatedSize() shr 20
         fun kb(key: String) = (mi.memoryStats[key]?.toIntOrNull() ?: 0) / 1024
-        return "pss=${mi.totalPss / 1024}MB java=${javaUsed}MB(heap ${kb("summary.java-heap")}) native=${native}MB(${kb("summary.native-heap")}) " +
+        return "cpu=${cpuSincePrev()} pss=${mi.totalPss / 1024}MB java=${javaUsed}MB(heap ${kb("summary.java-heap")}) native=${native}MB(${kb("summary.native-heap")}) " +
             "gfx=${kb("summary.graphics")}MB code=${kb("summary.code")}MB stack=${kb("summary.stack")}MB " +
             "other=${kb("summary.private-other")}MB sys=${kb("summary.system")}MB apps=${com.dynamicai.launcher.data.AppRepository.shared.value.size} " +
             "threads=${Thread.getAllStackTraces().size}"
@@ -59,6 +98,9 @@ object MemLog {
                 .filter { it.startsWith("VmRSS") || it.startsWith("VmSwap") || it.startsWith("Threads") }
                 .forEach { sb.appendLine(it.replace(Regex("\\s+"), " ")) }
         } catch (_: Throwable) {}
+        sb.appendLine()
+        sb.appendLine("=== Процесор: потоки за весь час роботи процесу ===")
+        sb.appendLine(threadCpu())
         sb.appendLine()
         sb.appendLine("=== Журнал екранів і пам'яті (останні події) ===")
         sb.appendLine(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "(порожньо)"))

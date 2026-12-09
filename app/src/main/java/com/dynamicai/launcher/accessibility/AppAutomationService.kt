@@ -31,8 +31,9 @@ class AppAutomationService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val info = AccessibilityServiceInfo().apply {
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                AccessibilityEvent.TYPE_WINDOWS_CHANGED
+            // Без TYPE_WINDOW_CONTENT_CHANGED: він приходить десятки разів на секунду в будь-якому додатку,
+            // а нам потрібні лише зміни вікон (клавіатура, активний додаток). Текст екрана читаємо на вимогу.
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
@@ -44,10 +45,20 @@ class AppAutomationService : AccessibilityService() {
 
     @Volatile private var imeVisible = false
 
+    private fun imePackage(): String = try {
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/').orEmpty()
+    } catch (_: Throwable) { "" }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Відстежуємо вікно клавіатури в будь-якому додатку → ховаємо плаваючий док
         val t = event?.eventType ?: return
         if (t != AccessibilityEvent.TYPE_WINDOWS_CHANGED && t != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        // Активний додаток — для макросів «відкрито/закрито додаток» (замість опитування UsageStats)
+        if (t == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString().orEmpty()
+            if (pkg.isNotEmpty() && pkg != "com.android.systemui" && pkg != imePackage()) ForegroundApp.set(pkg)
+        }
         try {
             val open = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
             if (open != imeVisible) {

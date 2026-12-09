@@ -27,8 +27,10 @@ object MemLog {
         val javaUsed = (rt.totalMemory() - rt.freeMemory()) shr 20
         val native = Debug.getNativeHeapAllocatedSize() shr 20
         fun kb(key: String) = (mi.memoryStats[key]?.toIntOrNull() ?: 0) / 1024
-        return "pss=${mi.totalPss / 1024}MB java=${javaUsed}MB native=${native}MB " +
-            "gfx=${kb("summary.graphics")}MB code=${kb("summary.code")}MB threads=${Thread.getAllStackTraces().size}"
+        return "pss=${mi.totalPss / 1024}MB java=${javaUsed}MB(heap ${kb("summary.java-heap")}) native=${native}MB(${kb("summary.native-heap")}) " +
+            "gfx=${kb("summary.graphics")}MB code=${kb("summary.code")}MB stack=${kb("summary.stack")}MB " +
+            "other=${kb("summary.private-other")}MB sys=${kb("summary.system")}MB apps=${com.dynamicai.launcher.data.AppRepository.shared.value.size} " +
+            "threads=${Thread.getAllStackTraces().size}"
     }
 
     fun note(ctx: Context, event: String) {

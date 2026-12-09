@@ -523,7 +523,7 @@ fun AppPickerDialog(title: String, anyLabel: String?, onPick: (String) -> Unit, 
     var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         apps = try {
-            AppRepository(ctx).loadInstalledApps().distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+            AppRepository.sharedOrLoad(ctx).distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
         } catch (_: Throwable) { emptyList() }
     }
     BackHandler(onBack = onDismiss)

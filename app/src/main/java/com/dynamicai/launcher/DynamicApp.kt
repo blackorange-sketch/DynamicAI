@@ -70,5 +70,11 @@ class DynamicApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         MemLog.note(this, "TRIM level=$level")
+        // Інтерфейс сховано / системі бракує пам'яті — віддаємо кеші картинок (їх легко відновити)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            try { com.dynamicai.launcher.music.ArtLoader.trimMemory() } catch (_: Throwable) {}
+            try { com.dynamicai.launcher.overlay.IslandHub.trimMemory() } catch (_: Throwable) {}
+            try { com.dynamicai.launcher.music.MediaHub.trimMemory() } catch (_: Throwable) {}
+        }
     }
 }

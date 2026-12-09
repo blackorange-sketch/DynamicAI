@@ -24,12 +24,13 @@ import androidx.compose.ui.graphics.Color
 fun MainBackground(settings: LauncherSettings) {
     val ctx = LocalContext.current
 
-    var customBg by remember(settings.backgroundImageUri) {
+    var customBg by remember(settings.backgroundImageUri, settings.wallpaperBlurRadius > 0) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    LaunchedEffect(settings.backgroundImageUri) {
+    LaunchedEffect(settings.backgroundImageUri, settings.wallpaperBlurRadius > 0) {
         customBg = if (settings.backgroundImageUri.isNotBlank()) {
-            CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, 1080)
+            // Розмите фото не потребує повної роздільності: 1/3 ширини — у ~9 разів менше пам'яті
+            CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, if (settings.wallpaperBlurRadius > 0) 360 else 1080)
         } else null
     }
 

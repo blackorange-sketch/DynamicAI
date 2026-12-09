@@ -65,7 +65,7 @@ class WakeWordService : Service() {
         createChannel()
         startForeground(NOTIF_ID, buildNotification())
         scope.launch {
-            apps = try { AppRepository(this@WakeWordService).loadCached() } catch (_: Throwable) { emptyList() }
+            apps = try { AppRepository.sharedOrLoad(this@WakeWordService) } catch (_: Throwable) { emptyList() }
             reloadSettings()
             startListening()
         }

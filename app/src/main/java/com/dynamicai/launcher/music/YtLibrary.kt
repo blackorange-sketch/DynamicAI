@@ -27,7 +27,11 @@ sealed interface LibState {
 }
 
 object ArtLoader {
-    private val cache = LruCache<String, Bitmap>(120)
+    // Ліміт у байтах, а не в штуках (≈ 3 МБ: близько 80 мініатюр 96×96)
+    private val cache = object : LruCache<String, Bitmap>(3 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    fun trimMemory() = cache.evictAll()
     suspend fun load(ctx: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
         val k = uri.toString()
         cache.get(k)?.let { return@withContext it }
@@ -36,7 +40,7 @@ object ArtLoader {
                 "http", "https" -> URL(k).openStream().use { BitmapFactory.decodeStream(it) }
                 else -> ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
             } ?: return@withContext null
-            Bitmap.createScaledBitmap(raw, 96, 96, true).also { cache.put(k, it) }
+            Bitmap.createScaledBitmap(raw, 96, 96, true).also { if (it !== raw) raw.recycle(); cache.put(k, it) }
         } catch (_: Throwable) { null }
     }
 }

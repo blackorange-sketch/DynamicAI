@@ -75,7 +75,7 @@ internal fun ColumnScope.SettingsToolsSection(
 ) {
     val ctx = LocalContext.current
         var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-        LaunchedEffect(Unit) { installedApps = AppRepository(ctx).loadCached() }
+        LaunchedEffect(Unit) { installedApps = AppRepository.sharedOrLoad(ctx) }
         val pagesPermLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->

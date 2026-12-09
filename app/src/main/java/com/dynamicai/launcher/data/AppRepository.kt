@@ -27,8 +27,18 @@ class AppRepository(private val context: Context) {
 
     private val placeholderIcon: Drawable = ColorDrawable(0xFF1E1E1E.toInt())
 
-    private val iconCache = object : LruCache<String, Drawable>(80) {
-        override fun sizeOf(key: String, value: Drawable): Int = 1
+    companion object {
+        /**
+         * Один список додатків на весь процес. Лаунчер, док, пошук, голос і агент раніше кожен
+         * вантажили власну копію з іконками (по ~15–30 МБ бітмапів на копію).
+         */
+        val shared = kotlinx.coroutines.flow.MutableStateFlow<List<AppInfo>>(emptyList())
+
+        /** Готовий спільний список або (якщо лаунчер ще не завантажив) свіже завантаження. */
+        suspend fun sharedOrLoad(ctx: Context): List<AppInfo> =
+            shared.value.takeIf { it.isNotEmpty() } ?: AppRepository(ctx.applicationContext).loadInstalledApps().also {
+                if (shared.value.isEmpty()) shared.value = it
+            }
     }
 
 
@@ -49,8 +59,8 @@ class AppRepository(private val context: Context) {
         coroutineScope {
             list.map { cached ->
                 async(ioLimited) {
-                    val icon = loadIconOnly(cached.packageName)
-                    val bmp = try { icon.toBitmap(128, 128) } catch (_: Throwable) { null }
+                    // Повнорозмірний Drawable одразу перетворюємо на 128 px і не тримаємо (раніше — кеш на 80 штук)
+                    val bmp = try { loadIconOnly(cached.packageName).toBitmap(128, 128) } catch (_: Throwable) { null }
                     val cat = try {
                         pm.getApplicationInfo(cached.packageName, 0).category
                     } catch (_: Throwable) { ApplicationInfo.CATEGORY_UNDEFINED }
@@ -114,7 +124,6 @@ class AppRepository(private val context: Context) {
         val ri = try { pm.queryIntentActivities(intent, PackageManager.MATCH_ALL).firstOrNull() } catch (_: Throwable) { null }
             ?: return@withContext null
         val appInfo = ri.activityInfo?.applicationInfo ?: return@withContext null
-        iconCache.remove(pkg)
         val icon = try { pm.getApplicationIcon(pkg) } catch (_: Throwable) { pm.defaultActivityIcon }
         val bmp = try { icon.toBitmap(128, 128) } catch (_: Throwable) { null }
         AppInfo(
@@ -123,20 +132,15 @@ class AppRepository(private val context: Context) {
         )
     }
 
-    fun forgetIcon(pkg: String) { iconCache.remove(pkg) }
+    @Suppress("UNUSED_PARAMETER") fun forgetIcon(pkg: String) {}
 
-    private fun loadIconOnly(packageName: String): Drawable {
-        iconCache.get(packageName)?.let { return it }
-        val icon = try {
-            pm.getApplicationIcon(packageName)
-        } catch (_: Throwable) {
-            pm.defaultActivityIcon
-        }
-        iconCache.put(packageName, icon)
-        return icon
+    private fun loadIconOnly(packageName: String): Drawable = try {
+        pm.getApplicationIcon(packageName)
+    } catch (_: Throwable) {
+        pm.defaultActivityIcon
     }
 
-    fun clearIconCache() = iconCache.evictAll()
+    fun clearIconCache() {}
 
     fun launchApp(packageName: String, smooth: Boolean = false): Boolean {
         val intent = pm.getLaunchIntentForPackage(packageName) ?: return false

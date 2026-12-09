@@ -534,7 +534,12 @@ private fun EqBars(modifier: Modifier) {
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val start = withFrameMillis { it }
-        while (isActive) withFrameMillis { t = (it - start) / 1000f }
+        // ~30 к/с вистачає для еквалайзера; поки оверлей схований — пауза
+        while (isActive) {
+            OverlayVisibility.awaitVisible()
+            withFrameMillis { t = (it - start) / 1000f }
+            delay(33)
+        }
     }
     val c = AppTheme.colors.accentLight
     Canvas(modifier) {

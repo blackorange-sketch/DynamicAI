@@ -54,23 +54,59 @@ class AppRepository(private val context: Context) {
         else -> "other"
     }
 
+    // ── Дисковий кеш іконок 128 px ──
+    // Холодний старт раніше вантажив усі ~300 іконок через PackageManager (повільно, і прошивка nubia ще й
+    // шукає їх у своєму кеші з помилками). Тепер — готові PNG; ім'я містить час оновлення пакета,
+    // тож оновлений додаток автоматично отримує свіжу іконку.
+    private val iconDir by lazy { java.io.File(context.filesDir, "icon_cache").apply { mkdirs() } }
+
+    private fun updateTimes(): Map<String, Long> = try {
+        pm.getInstalledPackages(0).associate { it.packageName to it.lastUpdateTime }
+    } catch (_: Throwable) { emptyMap() }
+
+    private fun iconName(pkg: String, lut: Long) = "$pkg@$lut.png"
+
+    /** Зберігає іконки, яких ще немає на диску, і прибирає застарілі. */
+    suspend fun saveIcons(apps: List<AppInfo>) = withContext(Dispatchers.IO) {
+        try {
+            val lut = updateTimes()
+            val existing = iconDir.list()?.toHashSet() ?: hashSetOf()
+            val keep = HashSet<String>()
+            for (a in apps) {
+                val t = lut[a.packageName] ?: continue
+                val name = iconName(a.packageName, t)
+                keep += name
+                if (name in existing) continue
+                val b = a.bitmap ?: continue
+                try { java.io.FileOutputStream(java.io.File(iconDir, name)).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Throwable) {}
+            }
+            existing.filter { it !in keep }.forEach { java.io.File(iconDir, it).delete() }
+        } catch (_: Throwable) {}
+    }
+
     suspend fun loadCached(): List<AppInfo> = withContext(Dispatchers.IO) {
         val list = cache.load()
+        val lut = updateTimes()   // один виклик замість 300
         coroutineScope {
             list.map { cached ->
                 async(ioLimited) {
-                    // Повнорозмірний Drawable одразу перетворюємо на 128 px і не тримаємо (раніше — кеш на 80 штук)
-                    val bmp = try { loadIconOnly(cached.packageName).toBitmap(128, 128) } catch (_: Throwable) { null }
-                    val cat = try {
-                        pm.getApplicationInfo(cached.packageName, 0).category
-                    } catch (_: Throwable) { ApplicationInfo.CATEGORY_UNDEFINED }
+                    val t = lut[cached.packageName]
+                    val fromDisk = t?.let { tt ->
+                        val f = java.io.File(iconDir, iconName(cached.packageName, tt))
+                        if (f.exists()) try { android.graphics.BitmapFactory.decodeFile(f.path) } catch (_: Throwable) { null } else null
+                    }
+                    // Повнорозмірний Drawable одразу перетворюємо на 128 px і не тримаємо
+                    val bmp = fromDisk ?: try { loadIconOnly(cached.packageName).toBitmap(128, 128) } catch (_: Throwable) { null }
+                    val cat = cached.category.ifEmpty {
+                        mapCategory(try { pm.getApplicationInfo(cached.packageName, 0).category } catch (_: Throwable) { ApplicationInfo.CATEGORY_UNDEFINED })
+                    }
                     AppInfo(
                         label = cached.label,
                         packageName = cached.packageName,
                         icon = placeholderIcon,
                         isSystem = cached.isSystem,
                         bitmap = bmp,
-                        category = mapCategory(cat)
+                        category = cat
                     )
                 }
             }.awaitAll()

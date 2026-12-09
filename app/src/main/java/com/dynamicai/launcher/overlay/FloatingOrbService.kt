@@ -382,6 +382,7 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         val hide = island && ((!panelOpen && params.width != WindowManager.LayoutParams.WRAP_CONTENT && (landscape || statusBarHidden)) || lockedNow)
         if (hide == hiddenNow) return
         hiddenNow = hide
+        OverlayVisibility.visible = !hide
         v.animate().alpha(if (hide) 0f else 1f).setDuration(160).start()
         params.flags = if (hide) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()

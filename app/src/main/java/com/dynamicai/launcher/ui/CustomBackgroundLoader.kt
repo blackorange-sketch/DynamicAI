@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -83,4 +84,101 @@ object CustomBackgroundLoader {
                 null
             }
         }
+
+    // ── Заздалегідь розмите фото ──
+    // Раніше розмиття (Modifier.blur) рахував відеочип щокадру з окремим повноекранним буфером.
+    // Тепер фото розмивається один раз на CPU у малій роздільності й просто малюється.
+    @Volatile private var blurKey: String? = null
+    @Volatile private var blurImage: ImageBitmap? = null
+
+    /**
+     * [blurDp] — радіус розмиття в dp (як у налаштуваннях), [screenWidthPx] і [density] — щоб розмиття
+     * виглядало так само, як колишній Modifier.blur на весь екран.
+     */
+    suspend fun loadBlurred(filePath: String, blurDp: Int, screenWidthPx: Int, density: Float): ImageBitmap? =
+        withContext(Dispatchers.Default) {
+            if (filePath.isBlank()) return@withContext null
+            val key = "$filePath@blur$blurDp@$screenWidthPx"
+            if (blurKey == key) blurImage?.let { return@withContext it }
+            // Чим сильніше розмиття, тим менша роздільність потрібна (деталей однаково не видно)
+            val target = when {
+                blurDp >= 40 -> 240
+                blurDp >= 15 -> 360
+                else -> 540
+            }
+            val src = loadFromFile(filePath, target) ?: return@withContext null
+            try {
+                val bmp = src.asAndroidBitmapCompat().copy(Bitmap.Config.ARGB_8888, true)
+                val scale = bmp.width.toFloat() / screenWidthPx.coerceAtLeast(1)
+                // RenderEffect: sigma ≈ 0.577·radius; три проходи box-blur із півшириною ≈ sigma дають майже гаусове розмиття
+                val sigmaPx = 0.577f * blurDp * density * scale
+                StackBoxBlur.blur(bmp, sigmaPx.toInt().coerceIn(1, 120))
+                val img = bmp.asImageBitmap()
+                // Нерозмита мала копія більше не потрібна
+                if (cachedKey?.endsWith("@$target") == true) { cachedKey = null; cachedImage = null }
+                blurKey = key; blurImage = img
+                img
+            } catch (t: Throwable) {
+                Log.e("CustomBg", "blur failed: ${t.message}")
+                null
+            }
+        }
+
+    private fun ImageBitmap.asAndroidBitmapCompat(): Bitmap = asAndroidBitmap()
+}
+
+/** Три проходи box-blur по горизонталі й вертикалі (O(n) незалежно від радіуса). */
+internal object StackBoxBlur {
+    fun blur(b: Bitmap, radius: Int) {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        repeat(3) {
+            boxH(px, tmp, w, h, radius)
+            boxV(tmp, px, w, h, radius)
+        }
+        b.setPixels(px, 0, w, 0, 0, w, h)
+    }
+
+    private fun boxH(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = 2 * r + 1
+        for (y in 0 until h) {
+            val row = y * w
+            var a = 0; var rr = 0; var g = 0; var bb = 0
+            for (i in -r..r) {
+                val c = src[row + i.coerceIn(0, w - 1)]
+                a += c ushr 24; rr += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; bb += c and 0xFF
+            }
+            for (x in 0 until w) {
+                dst[row + x] = ((a / div) shl 24) or ((rr / div) shl 16) or ((g / div) shl 8) or (bb / div)
+                val out = src[row + (x - r).coerceIn(0, w - 1)]
+                val inn = src[row + (x + r + 1).coerceIn(0, w - 1)]
+                a += (inn ushr 24) - (out ushr 24)
+                rr += ((inn shr 16) and 0xFF) - ((out shr 16) and 0xFF)
+                g += ((inn shr 8) and 0xFF) - ((out shr 8) and 0xFF)
+                bb += (inn and 0xFF) - (out and 0xFF)
+            }
+        }
+    }
+
+    private fun boxV(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
+        val div = 2 * r + 1
+        for (x in 0 until w) {
+            var a = 0; var rr = 0; var g = 0; var bb = 0
+            for (i in -r..r) {
+                val c = src[i.coerceIn(0, h - 1) * w + x]
+                a += c ushr 24; rr += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; bb += c and 0xFF
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = ((a / div) shl 24) or ((rr / div) shl 16) or ((g / div) shl 8) or (bb / div)
+                val out = src[(y - r).coerceIn(0, h - 1) * w + x]
+                val inn = src[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                a += (inn ushr 24) - (out ushr 24)
+                rr += ((inn shr 16) and 0xFF) - ((out shr 16) and 0xFF)
+                g += ((inn shr 8) and 0xFF) - ((out shr 8) and 0xFF)
+                bb += (inn and 0xFF) - (out and 0xFF)
+            }
+        }
+    }
 }

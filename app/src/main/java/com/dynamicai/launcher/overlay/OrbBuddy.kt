@@ -57,6 +57,7 @@ import com.dynamicai.launcher.ui.theme.AppTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -64,6 +65,20 @@ import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.random.Random
+
+/**
+ * Чи видно оверлей (острів/кулю). Коли він схований (повноекранна гра чи відео, екран блокування),
+ * безперервні анімації стають на паузу — раніше вони малювали кадри з прозорістю 0.
+ */
+object OverlayVisibility {
+    var visible by androidx.compose.runtime.mutableStateOf(true)
+
+    /** Чекає, поки оверлей знову стане видимим (миттєво, якщо вже видно). */
+    suspend fun awaitVisible() {
+        if (visible) return
+        androidx.compose.runtime.snapshotFlow { visible }.first { it }
+    }
+}
 
 /** Настрій персонажа асистента. */
 enum class BuddyMood { IDLE, SLEEP, LISTEN, THINK, SPEAK, HAPPY, ERROR }
@@ -109,15 +124,17 @@ fun OrbBuddy(
             // У сні — лише повільна зміна «z», раз на 0.7 с
             while (isActive) { delay(700); zTick++ }
         } else {
-            val start = withFrameMillis { it } - (time * 1000).toLong()
-            // У спокої дихання й погляд малюються ~30 к/с замість 120: те саме на око, а GPU і батарея відпочивають.
-            // Жести (Animatable) і так ідуть на повній частоті.
-            val minStep = if (mood == BuddyMood.IDLE) 33L else 0L
-            var last = 0L
+            var start = withFrameMillis { it } - (time * 1000).toLong()
+            // У спокої дихання й погляд — ~30 к/с замість 120. Пауза через delay, а не пропуск кадрів:
+            // так процес не прокидається на кожен vsync. Жести (Animatable) і так ідуть на повній частоті.
+            val idle = mood == BuddyMood.IDLE
             while (isActive) {
-                withFrameMillis { now ->
-                    if (now - last >= minStep) { time = (now - start) / 1000f; last = now }
+                if (!OverlayVisibility.visible) {
+                    OverlayVisibility.awaitVisible()
+                    start = withFrameMillis { it } - (time * 1000).toLong()
                 }
+                withFrameMillis { now -> time = (now - start) / 1000f }
+                if (idle) delay(33)
             }
         }
     }

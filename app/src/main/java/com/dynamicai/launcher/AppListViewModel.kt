@@ -512,6 +512,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 runtimePrefs.edit().putLong("apps_refreshed_at", System.currentTimeMillis()).apply()
                 refreshSmartFolders()
                 try { appsCache.save(loaded) } catch (_: Exception) {}
+                launch(Dispatchers.IO) { repo.saveIcons(loaded) }
                 updateQuery("")
             } catch (_: Throwable) {}
         }
@@ -618,6 +619,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 refreshSmartFolders()
                 try { appsCache.save(loaded) } catch (_: Exception) {}
+                launch(Dispatchers.IO) { repo.saveIcons(loaded) }
                 updateQuery("")
             } catch (_: Throwable) {}
         }

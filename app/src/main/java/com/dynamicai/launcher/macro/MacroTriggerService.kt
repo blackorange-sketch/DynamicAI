@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import android.app.usage.UsageEvents
@@ -306,8 +307,27 @@ class MacroTriggerService : Service() {
             var lastTs = System.currentTimeMillis()
             var tick = 0
             var needed = false
+            val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             while (true) {
                 if (tick++ % 5 == 0) needed = anyTrigger("app_opened") || anyTrigger("app_closed")
+                // Служба спецможливостей сама повідомляє про зміну вікна — опитування не потрібне
+                if (needed && com.dynamicai.launcher.accessibility.AppAutomationService.isEnabled()) {
+                    val p = com.dynamicai.launcher.accessibility.ForegroundApp.pkg.value
+                    if (p.isNotEmpty() && p != current) {
+                        val prev = current
+                        current = p
+                        if (prev.isNotEmpty()) fire("app_closed", mapOf("pkg" to prev, "app" to AppUtils.labelFor(this@MacroTriggerService, prev)))
+                        fire("app_opened", mapOf("pkg" to current, "app" to AppUtils.labelFor(this@MacroTriggerService, current)))
+                    }
+                    lastTs = System.currentTimeMillis()
+                    // Чекаємо наступної зміни (з тайм-аутом, щоб раз на кілька секунд перевіряти needed)
+                    kotlinx.coroutines.withTimeoutOrNull(5000) {
+                        com.dynamicai.launcher.accessibility.ForegroundApp.pkg.first { it != current }
+                    }
+                    continue
+                }
+                // Екран вимкнено — додатки не відкриваються, не опитуємо
+                if (!power.isInteractive) { lastTs = System.currentTimeMillis(); delay(4000); continue }
                 if (needed && TriggerPermissions.hasUsageAccess(this@MacroTriggerService)) {
                     try {
                         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager

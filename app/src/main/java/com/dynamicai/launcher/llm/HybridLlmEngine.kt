@@ -43,6 +43,9 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
         Kind.LITERT -> "LiteRT"; Kind.MNN -> "MNN"; Kind.LLAMA -> "llama.cpp"; Kind.NONE -> ""
     }
 
+    /** Чи має процесор інструкції, потрібні збірці llama.cpp. */
+    val ggufSupported: Boolean get() = LlamaCppNative.cpuSupported
+
     /** Діагностика llama.cpp (модель, контекст, можливості CPU) або порожньо. */
     fun llamaInfo(): String = if (activeKind == Kind.LLAMA) llama?.info().orEmpty() else ""
 

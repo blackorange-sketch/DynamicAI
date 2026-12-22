@@ -71,7 +71,7 @@ private fun runtimeItems(ctx: Context): List<PermItem> {
     fun item(title: String, why: String, vararg perms: String) =
         PermItem(title, why, perms.all { has(ctx, it) }, runtime = perms.toList())
     val out = mutableListOf(
-        item("Мікрофон", "Голосовий ввід і фраза активації", Manifest.permission.RECORD_AUDIO),
+        item("Мікрофон", "Голосовий ввід", Manifest.permission.RECORD_AUDIO),
         item("Контакти", "Пошук контактів, дзвінки й повідомлення за іменем", Manifest.permission.READ_CONTACTS),
         item("Телефон", "Дзвінки з пошуку та голосом", Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE),
         item("SMS", "Надсилання SMS і макроси на вхідні повідомлення", Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS),
@@ -122,7 +122,7 @@ private fun specialItems(ctx: Context): List<PermItem> {
             settingsIntent = open(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true))
     }
     val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-    out += PermItem("Робота у фоні без обмежень", "Щоб система не зупиняла макроси та фразу активації", pm.isIgnoringBatteryOptimizations(ctx.packageName),
+    out += PermItem("Робота у фоні без обмежень", "Щоб система не зупиняла макроси й персонажа", pm.isIgnoringBatteryOptimizations(ctx.packageName),
         settingsIntent = open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true))
     val shizukuRunning = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
     val shizukuOk = shizukuRunning && try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
@@ -208,7 +208,7 @@ internal fun ColumnScope.SettingsPermissionsSection() {
 
     val all = runtime + special
     val done = all.count { it.granted }
-    GlassSectionHeader("Дозволи")
+    Spacer(Modifier.padding(top = 12.dp))
     GlassCard {
         Column(Modifier.padding(16.dp)) {
             Text("Надано $done із ${all.size}", color = AppTheme.colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Medium)

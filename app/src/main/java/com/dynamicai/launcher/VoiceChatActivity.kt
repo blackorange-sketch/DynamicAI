@@ -85,14 +85,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import com.dynamicai.launcher.data.SettingsStorage
 import com.dynamicai.launcher.llm.ChatEngine
 import com.dynamicai.launcher.llm.ModelRepository
 import com.dynamicai.launcher.ui.ChatArchiveScreen
 import com.dynamicai.launcher.ui.theme.AppColors
 import com.dynamicai.launcher.ui.theme.StoredAppTheme
 import com.dynamicai.launcher.voice.OfflineSpeech
-import com.dynamicai.launcher.voice.VoskEngine
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -143,10 +141,8 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
     val shouldListen = remember { mutableStateOf(true) }
     var lastSentText by remember { mutableStateOf("") }
     var lastSentAt by remember { mutableStateOf(0L) }
-    var voskSession by remember { mutableStateOf<VoskEngine.Session?>(null) }
 
     fun stopListening() {
-        try { voskSession?.stop() } catch (_: Exception) {}
         try {
             recognizer?.stopListening()
             recognizer?.cancel()
@@ -228,30 +224,6 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
 
     fun startListening() {
         if (!shouldListen.value) return
-        voskSession?.stop()
-        voskSession = null
-        val voiceMode = SettingsStorage(ctx).load().voiceEngine
-        if (VoskEngine.shouldUse(ctx, voiceMode)) {
-            recognizer?.destroy()
-            recognizer = null
-            voskSession = VoskEngine.Session(
-                ctx,
-                onReady = { voiceState = VoiceState.LISTENING },
-                onPartial = { if (voiceState == VoiceState.SPEAKING) { vm.tts.stop(); voiceState = VoiceState.LISTENING } },
-                onResult = { text -> sendQuery(text) },
-                onError = {
-                    voiceState = VoiceState.IDLE
-                    if (shouldListen.value) {
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            if (shouldListen.value && voiceState == VoiceState.IDLE) {
-                                try { startListening() } catch (_: Exception) {}
-                            }
-                        }, 1500)
-                    }
-                }
-            ).also { it.start() }
-            return
-        }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) return
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
@@ -323,7 +295,6 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     shouldListen.value = false
-                    try { voskSession?.stop() } catch (_: Exception) {}
                     try {
                         recognizer?.stopListening()
                         recognizer?.cancel()
@@ -332,7 +303,6 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 Lifecycle.Event.ON_DESTROY -> {
                     shouldListen.value = false
                     try { recognizer?.destroy() } catch (_: Exception) {}
-                    try { voskSession?.stop() } catch (_: Exception) {}
                     recognizer = null
                 }
                 else -> {}

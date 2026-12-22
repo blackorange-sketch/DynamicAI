@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 
-import com.dynamicai.launcher.voice.WakeWordService
 
 import android.os.Bundle
 import androidx.compose.runtime.getValue
@@ -35,7 +34,6 @@ import android.os.Looper
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
-import com.dynamicai.launcher.data.SettingsStorage
 import com.dynamicai.launcher.macro.MacroTriggerService
 import com.dynamicai.launcher.overlay.FloatingDockService
 import com.dynamicai.launcher.ui.IconLayoutProvider
@@ -125,17 +123,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            // WakeWord: запит дозволу мікрофона + старт сервісу, якщо увімкнено
-            val permLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted) {
-                    val on = SettingsStorage(applicationContext).load().wakeWordEnabled
-                    if (on) {
-                    WakeWordService.start(applicationContext)
-                }
-                }
-            }
+            // Мікрофон потрібен голосовому вводу (утримування персонажа, голосовий чат)
+            val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
             val appCtx = applicationContext
             LaunchedEffect(Unit) {
                 val granted = ContextCompat.checkSelfPermission(
@@ -143,9 +132,6 @@ class MainActivity : ComponentActivity() {
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
                     permLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                } else {
-                    val on = SettingsStorage(appCtx).load().wakeWordEnabled
-                    if (on) WakeWordService.start(appCtx)
                 }
                 // Автозапуск макросів за подіями (якщо є макроси з тригерами)
                 MacroTriggerService.sync(appCtx)

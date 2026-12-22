@@ -14,8 +14,6 @@ data class LauncherSettings(
     val useTts: Boolean = true,
     val ttsSpeed: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
-    val wakeWordEnabled: Boolean = false,
-    val wakeWord: String = "hey",
     val showLabels: Boolean = true,
     // Оверлей
     val overlayIconSizeDp: Int = 54,
@@ -84,7 +82,6 @@ data class LauncherSettings(
     val vacuumToken: String = "",
     val vacuumProto: String = "auto",           // "auto" | "miot" | "roborock"
     val carBtName: String = "",                  // назва Bluetooth-пристрою авто для сценарію «музика в авто»
-    val voiceEngine: String = "google",         // "google" | "auto" (Vosk без мережі) | "vosk"
     val answerLanguage: String = "uk",         // "uk" | "auto" (мова питання) | "en"
     val answerStyle: String = "short",         // "short" | "normal": чи просити модель відповідати коротко
     val autoSearch: Boolean = true,            // для фактичних питань спершу шукати у Вікіпедії
@@ -115,8 +112,6 @@ class SettingsStorage(context: Context) {
         useTts = prefs.getBoolean("useTts", true),
         ttsSpeed = prefs.getFloat("ttsSpeed", 1.0f),
         ttsPitch = prefs.getFloat("ttsPitch", 1.0f),
-        wakeWordEnabled = prefs.getBoolean("wakeWordEnabled", false),
-        wakeWord = prefs.getString("wakeWord", "hey") ?: "hey",
         showLabels = prefs.getBoolean("showLabels", true),
         overlayIconSizeDp = prefs.getInt("overlayIconSizeDp", 54),
         overlayPosition = prefs.getString("overlayPosition", "right") ?: "right",
@@ -184,7 +179,6 @@ class SettingsStorage(context: Context) {
             vacuumIp = prefs.getString("vacuumIp", "") ?: "",
             vacuumToken = prefs.getString("vacuumToken", "") ?: "",
             vacuumProto = prefs.getString("vacuumProto", "auto") ?: "auto",
-            voiceEngine = prefs.getString("voiceEngine", "google") ?: "google",
             answerLanguage = prefs.getString("answerLanguage", "uk") ?: "uk",
             answerStyle = prefs.getString("answerStyle", "short") ?: "short",
             autoSearch = prefs.getBoolean("autoSearch", true),
@@ -216,8 +210,6 @@ class SettingsStorage(context: Context) {
             .putBoolean("useTts", s.useTts)
             .putFloat("ttsSpeed", s.ttsSpeed)
             .putFloat("ttsPitch", s.ttsPitch)
-            .putBoolean("wakeWordEnabled", s.wakeWordEnabled)
-            .putString("wakeWord", s.wakeWord)
             .putBoolean("showLabels", s.showLabels)
             .putInt("overlayIconSizeDp", s.overlayIconSizeDp)
             .putString("overlayPosition", s.overlayPosition)
@@ -284,7 +276,6 @@ class SettingsStorage(context: Context) {
             .putString("vacuumIp", s.vacuumIp)
             .putString("vacuumToken", s.vacuumToken)
             .putString("vacuumProto", s.vacuumProto)
-            .putString("voiceEngine", s.voiceEngine)
             .putString("answerLanguage", s.answerLanguage)
             .putString("answerStyle", s.answerStyle)
             .putBoolean("autoSearch", s.autoSearch)
@@ -299,6 +290,6 @@ class SettingsStorage(context: Context) {
             .putInt("llmUnloadMinutes", s.llmUnloadMinutes)
             .putBoolean("useAgent", s.useAgent)
             .putLong("updatedAt", System.currentTimeMillis())
-            .commit()
+            .apply()
     }
 }

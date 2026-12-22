@@ -13,6 +13,8 @@ class DynamicApp : Application() {
     override fun onCreate() {
         super.onCreate()
         startTick()
+        // Модель Vosk (~140 МБ) від видаленої офлайн-активації більше не потрібна
+        Thread { try { java.io.File(filesDir, "vosk-uk").takeIf { it.exists() }?.deleteRecursively() } catch (_: Throwable) {} }.start()
         MemLog.note(this, "APP_START")
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {

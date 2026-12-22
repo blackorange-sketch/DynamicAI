@@ -24,6 +24,8 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
 
     fun llamaInfo(): String = ""
 
+    val ggufSupported: Boolean get() = false
+
     suspend fun initialize(path: File): Boolean = false
 
     override suspend fun complete(prompt: String): String? = null

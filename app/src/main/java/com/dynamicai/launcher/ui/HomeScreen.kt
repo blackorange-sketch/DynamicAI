@@ -287,8 +287,8 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
             showDockEditor -> showDockEditor = false
             showWallpaper -> showWallpaper = false
             showSettings -> {
-                // Із розділу — назад до меню налаштувань, із меню — закрити налаштування
-                if (currentSettingsCategory != null) currentSettingsCategory = null else showSettings = false
+                // Підсторінка → розділ → меню → закрити налаштування
+                if (currentSettingsCategory != null) currentSettingsCategory = SettingsNav.parent(currentSettingsCategory) else showSettings = false
             }
         }
     }
@@ -1508,8 +1508,8 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                 AnimatedContent(
                     targetState = currentSettingsCategory,
                     transitionSpec = {
-                        // Меню → розділ: вглиб (справа); розділ → меню: назад (зліва)
-                        val forward = targetState != null
+                        // Вглиб — справа, назад — зліва
+                        val forward = SettingsNav.depth(targetState) > SettingsNav.depth(initialState)
                         val dir = if (forward) 1 else -1
                         (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { dir * it / 3 } + fadeIn(tween(200))) togetherWith
                             (slideOutHorizontally(tween(220, easing = Motion.Accel)) { -dir * it / 4 } + fadeOut(tween(150)))
@@ -1517,53 +1517,41 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                     label = "settingsNav"
                 ) { category ->
                 if (category == null) {
+                    val downloadedModels by vm.downloadedModelIds.collectAsStateWithLifecycle()
                     SettingsMenuScreen(
                         onCategorySelected = { currentSettingsCategory = it },
                         onClose = { showSettings = false },
+                        versionName = BuildConfig.VERSION_NAME,
+                        modelSummary = modelSummary(settings, vm.currentModelId, downloadedModels),
                         backgroundAlpha = settings.backgroundAlphaPercent / 100f
                     )
                 } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        SettingsScreen(
-                            vm = vm,
-                            settings = settings,
-                            onSettingsChange = { vm.updateSettings(it) },
-                            hiddenCount = hidden.size,
-                            foldersCount = folders.size,
-                            onClearHistory = { vm.clearHistory() },
-                            onRefreshContacts = { vm.loadContacts() },
-                            onClearHidden = { vm.clearHidden() },
-                            onDownloadLlm = { vm.downloadModel() },
-                            overlayActive = overlayActive,
-                            overlayPermissionGranted = overlayPermissionGranted,
-                            onToggleOverlay = {
-                                if (overlayActive) {
-                                    FloatingDockService.stop(ctx)
-                                    overlayActive = false
-                                    ctx.getSharedPreferences("dynamicai_settings", Context.MODE_PRIVATE)
-                                        .edit().putBoolean("overlayEnabled", false).commit()
-                                } else {
-                                    FloatingDockService.start(ctx)
-                                    overlayActive = true
-                                    ctx.getSharedPreferences("dynamicai_settings", Context.MODE_PRIVATE)
-                                        .edit().putBoolean("overlayEnabled", true).commit()
-                                }
-                            },
-                            onRequestOverlayPermission = { requestOverlayPermission() },
-                            onOpenWallpaper = { showWallpaper = true },
-                            onOpenDockEditor = { showDockEditor = true },
-                            onOpenFolderManager = { showFolderManager = true },
-                            onOpenMacroManager = { showMacroManager = true },
-                            onOpenNotes = { showNotesScreen = true },
-                            onTestLlm = { prompt -> if (vm.ensureLlmLoaded()) vm.chatEngine.simpleAnswer(prompt) else null },
-                            llmDownloaded = vm.localModelPresent(),
-                            llmReady = llmReady,
-                            versionName = BuildConfig.VERSION_NAME,
-                            initialCategory = category,
-                            onBackToMenu = { currentSettingsCategory = null },
-                            onClose = { showSettings = false }
-                        )
-                    }
+                    val actions = SettingsActions(
+                        openPage = { currentSettingsCategory = it },
+                        openWallpaper = { showWallpaper = true },
+                        openDockEditor = { showDockEditor = true },
+                        openFolders = { showFolderManager = true },
+                        openMacros = { showMacroManager = true },
+                        openNotes = { showNotesScreen = true },
+                        toggleFloatingDock = {
+                            if (overlayActive) FloatingDockService.stop(ctx) else FloatingDockService.start(ctx)
+                            overlayActive = !overlayActive
+                            ctx.getSharedPreferences("dynamicai_settings", Context.MODE_PRIVATE)
+                                .edit().putBoolean("overlayEnabled", overlayActive).apply()
+                        },
+                        requestOverlayPermission = { requestOverlayPermission() },
+                        testLlm = { prompt -> if (vm.ensureLlmLoaded()) vm.chatEngine.simpleAnswer(prompt) else null }
+                    )
+                    SettingsScreen(
+                        page = category,
+                        vm = vm,
+                        settings = settings,
+                        onChange = { vm.updateSettings(it) },
+                        floatingDockActive = overlayActive,
+                        overlayPermissionGranted = overlayPermissionGranted,
+                        actions = actions,
+                        onBack = { currentSettingsCategory = SettingsNav.parent(category) }
+                    )
                 }
                 }  // AnimatedContent (settingsNav)
                 }

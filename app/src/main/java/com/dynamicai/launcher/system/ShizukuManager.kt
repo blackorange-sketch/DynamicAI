@@ -26,6 +26,10 @@ class ShizukuManager(private val context: Context) {
     companion object {
         private const val TAG = "ShizukuManager"
         const val PERMISSION_REQUEST_CODE = 1001
+
+        // Спільний для всіх екземплярів, щоб після зміни теми скинути одразу всюди
+        private val iconStates = ConcurrentHashMap<String, Drawable.ConstantState>()
+        fun clearIcons() = iconStates.clear()
     }
 
     /**
@@ -33,8 +37,6 @@ class ShizukuManager(private val context: Context) {
      * при кожному оновленні списку, і ROM щоразу сипав помилками про відсутні файли теми іконок.
      * Для кожного споживача створюється власна копія Drawable.
      */
-    private val iconStates = ConcurrentHashMap<String, Drawable.ConstantState>()
-
     private fun cachedIcon(
         pm: PackageManager,
         pkg: String,

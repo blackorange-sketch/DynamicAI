@@ -66,9 +66,44 @@ class AppRepository(private val context: Context) {
 
     private fun iconName(pkg: String, lut: Long) = "$pkg@$lut.png"
 
-    /** Зберігає іконки, яких ще немає на диску, і прибирає застарілі. */
-    suspend fun saveIcons(apps: List<AppInfo>) = withContext(Dispatchers.IO) {
+    // ── Зміна теми телефона ──
+    // Тема міняє іконки, не оновлюючи самих додатків, і єдиної системної події про це немає (у nubia — свій механізм).
+    // Тому перемальовуємо кілька іконок-зразків і порівнюємо з минулим відбитком.
+    private val probePrefs = context.getSharedPreferences("icon_probe", Context.MODE_PRIVATE)
+
+    /** Відбитки зразків: "пакет@час оновлення" → хеш пікселів. */
+    suspend fun iconProbe(apps: List<AppInfo>): Map<String, Int> = withContext(Dispatchers.IO) {
+        // Календар і годинник малюють поточну дату/час, тож змінюються й без теми
+        val usable = apps.filter { a -> listOf("calendar", "clock").none { it in a.packageName.lowercase() } }.sortedBy { it.packageName }
+        fun List<AppInfo>.spread(n: Int) = if (size <= n) this else List(n) { this[it * size / n] }
+        val sample = usable.filter { it.isSystem }.spread(8) + usable.filter { !it.isSystem }.spread(4)
+        val px = IntArray(32 * 32)
+        val out = HashMap<String, Int>()
+        for (a in sample) try {
+            val t = pm.getPackageInfo(a.packageName, 0).lastUpdateTime
+            val b = pm.getApplicationIcon(a.packageName).toBitmap(32, 32, Bitmap.Config.ARGB_8888)
+            b.getPixels(px, 0, 32, 0, 0, 32, 32)
+            out["${a.packageName}@$t"] = px.contentHashCode()
+        } catch (_: Throwable) {}
+        out
+    }
+
+    /** true — іконки змінилися (або відбитка ще немає, тож кеш міг застаріти раніше). */
+    fun iconsChanged(probe: Map<String, Int>): Boolean {
+        if (probe.isEmpty()) return false
+        val old = probePrefs.all
+        return old.isEmpty() || probe.any { (k, v) -> old[k] != null && old[k] != v }
+    }
+
+    fun saveProbe(probe: Map<String, Int>) {
+        if (probe.isEmpty()) return
+        probePrefs.edit().clear().apply { probe.forEach { (k, v) -> putInt(k, v) } }.apply()
+    }
+
+    /** Зберігає іконки, яких ще немає на диску, і прибирає застарілі. [overwrite] — переписати всі (зміна теми). */
+    suspend fun saveIcons(apps: List<AppInfo>, overwrite: Boolean = false) = withContext(Dispatchers.IO) {
         try {
+            if (overwrite) iconDir.listFiles()?.forEach { it.delete() }
             val lut = updateTimes()
             val existing = iconDir.list()?.toHashSet() ?: hashSetOf()
             val keep = HashSet<String>()
@@ -182,8 +217,6 @@ class AppRepository(private val context: Context) {
     } catch (_: Throwable) {
         pm.defaultActivityIcon
     }
-
-    fun clearIconCache() {}
 
     fun launchApp(packageName: String, smooth: Boolean = false): Boolean {
         val intent = pm.getLaunchIntentForPackage(packageName) ?: return false

@@ -15,6 +15,7 @@ import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.data.SettingsStorage
 import com.dynamicai.launcher.voice.TtsManager
 import com.dynamicai.launcher.system.ShizukuManager
+import kotlinx.coroutines.sync.withLock
 import com.dynamicai.launcher.data.WeatherRepository
 import com.dynamicai.launcher.data.WeatherState
 import com.dynamicai.launcher.folder.Folder
@@ -473,6 +474,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     // Маніфестний PACKAGE_ADDED з Android 8 не доставляється, тож слухаємо LauncherApps (працює, поки живий лаунчер).
     private val launcherApps = app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
     private var pkgReloadJob: Job? = null
+    /** Перечитування списку бере старі іконки готовими — не можна, щоб воно перекрило щойно перемальовані. */
+    private val iconsLock = kotlinx.coroutines.sync.Mutex()
 
     private fun onPackagesGone(pkgs: Collection<String>) {
         if (pkgs.isEmpty()) return
@@ -511,13 +514,16 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // Іконки незмінених додатків беремо готовими — перечитуємо лише нові/оновлені
                 val force = synchronized(pendingIconRefresh) { pendingIconRefresh.toSet().also { pendingIconRefresh.clear() } }
-                val loaded = repo.loadInstalledApps(_apps.value.associateBy { it.packageName }, force)
-                _apps.value = loaded
+                val loaded = iconsLock.withLock {
+                    repo.loadInstalledApps(_apps.value.associateBy { it.packageName }, force).also {
+                        _apps.value = it
+                        repo.saveIcons(it)
+                    }
+                }
                 lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 runtimePrefs.edit().putLong("apps_refreshed_at", System.currentTimeMillis()).apply()
                 refreshSmartFolders()
                 try { appsCache.save(loaded) } catch (_: Exception) {}
-                launch(Dispatchers.IO) { repo.saveIcons(loaded) }
                 updateQuery("")
             } catch (_: Throwable) {}
         }
@@ -589,6 +595,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshIfStale() {
         val last = runtimePrefs.getLong("apps_refreshed_at", 0L)
+        if (iconThemeCheckedAt > 0L && android.os.SystemClock.elapsedRealtime() - iconThemeCheckedAt > 5_000L) checkIconTheme()
         // Підпис пакетів дешевий (без іконок), тож перевіряємо при кожному поверненні на головний екран
         if (System.currentTimeMillis() - last > 1_500L) {
             // Повне перезавантаження (усі іконки) — лише якщо набір додатків справді змінився
@@ -624,11 +631,67 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 lastPackageSig = try { repo.packageSignature() } catch (_: Throwable) { 0 }
                 refreshSmartFolders()
                 try { appsCache.save(loaded) } catch (_: Exception) {}
-                launch(Dispatchers.IO) { repo.saveIcons(loaded) }
+                repo.saveIcons(loaded)
                 updateQuery("")
+                checkIconTheme()   // тему могли змінити, поки лаунчер не працював
             } catch (_: Throwable) {}
         }
     }
+
+    // ── Іконки після зміни теми телефона ──
+    private var iconThemeJob: Job? = null
+    private var iconThemeCheckedAt = 0L
+
+    /** Перевіряє зразки іконок і, якщо тема їх змінила, перемальовує всі. */
+    private fun checkIconTheme(delayMs: Long = 0L) {
+        if (iconThemeJob?.isActive == true && delayMs == 0L) return
+        iconThemeJob?.cancel()
+        iconThemeJob = viewModelScope.launch {
+            delay(delayMs)
+            val apps = _apps.value
+            if (apps.isEmpty()) return@launch
+            iconThemeCheckedAt = android.os.SystemClock.elapsedRealtime()
+            try {
+                val probe = repo.iconProbe(apps)
+                if (repo.iconsChanged(probe)) redrawIcons(probe)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {}
+        }
+    }
+
+    /** Кнопка «Оновити іконки» в налаштуваннях. */
+    fun refreshIcons(onDone: () -> Unit) {
+        iconThemeJob?.cancel()
+        iconThemeJob = viewModelScope.launch {
+            try { redrawIcons(null) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {} finally { onDone() }
+        }
+    }
+
+    private suspend fun redrawIcons(probe: Map<String, Int>?) = iconsLock.withLock {
+        ShizukuManager.clearIcons()
+        com.dynamicai.launcher.widget.ProcIconCache.clear()
+        com.dynamicai.launcher.overlay.IslandHub.trimMemory()
+        val loaded = repo.loadInstalledApps()
+        _apps.value = loaded
+        updateQuery("")
+        repo.saveIcons(loaded, overwrite = true)
+        repo.saveProbe(probe ?: repo.iconProbe(loaded))
+        Log.i("AppListVM", "icons redrawn: ${loaded.size}")
+    }
+
+    // Темна тема, кольори Material You і теми прошивки надсилають зміну конфігурації; даємо системі секунду застосувати її
+    private val iconConfigCallback = object : android.content.ComponentCallbacks {
+        private var last = android.content.res.Configuration(app.resources.configuration)
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+            val diff = last.updateFrom(newConfig)
+            // Поворот екрана й клавіатура іконок не міняють
+            val ignore = android.content.pm.ActivityInfo.CONFIG_ORIENTATION or android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE or
+                android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT or
+                android.content.pm.ActivityInfo.CONFIG_KEYBOARD or android.content.pm.ActivityInfo.CONFIG_KEYBOARD_HIDDEN or
+                0x20000000   // межі вікна (прихована CONFIG_WINDOW_CONFIGURATION)
+            if (diff == 0 || diff and ignore.inv() != 0) checkIconTheme(1_000L)
+        }
+        @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+    }.also { app.registerComponentCallbacks(it) }
 
     private var queryJob: Job? = null
     private var lastQueryText = ""
@@ -1150,6 +1213,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         try { getApplication<Application>().unregisterReceiver(downloadReceiver) } catch (_: Throwable) {}
         try { launcherApps?.unregisterCallback(launcherCallback) } catch (_: Throwable) {}
+        try { getApplication<Application>().unregisterComponentCallbacks(iconConfigCallback) } catch (_: Throwable) {}
         llm.close()
         tts.shutdown()
         super.onCleared()

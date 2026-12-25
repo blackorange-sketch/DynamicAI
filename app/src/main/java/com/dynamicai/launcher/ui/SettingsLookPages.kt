@@ -23,7 +23,7 @@ private val fmtPercent: (Int) -> String = { "$it%" }
 
 /** Налаштування → Вигляд: тема, фон, іконки, анімації. */
 @Composable
-internal fun ColumnScope.LookPage(settings: LauncherSettings, onChange: (LauncherSettings) -> Unit, actions: SettingsActions) {
+internal fun ColumnScope.LookPage(vm: AppListViewModel, settings: LauncherSettings, onChange: (LauncherSettings) -> Unit, actions: SettingsActions) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -71,6 +71,11 @@ internal fun ColumnScope.LookPage(settings: LauncherSettings, onChange: (Launche
         ToggleRow("Показувати назви", settings.showLabels) { onChange(settings.copy(showLabels = it)) }
         SliderRow("Розмір тексту", settings.fontSizeSp, listOf(14, 16, 18, 20, 22, 24), { "$it" }) { onChange(settings.copy(fontSizeSp = it)) }
         LinkRow("Розміри й відступи", "Окремо для списку, сітки й дока") { actions.openPage("look:grid") }
+        var redrawing by remember { mutableStateOf(false) }
+        LinkRow(
+            if (redrawing) "Оновлюю іконки…" else "Оновити іконки", "Якщо після зміни теми телефона лишилися старі",
+            arrow = false, enabled = !redrawing
+        ) { redrawing = true; vm.refreshIcons { redrawing = false } }
     }
 
     SettingsGroup("Анімації") {

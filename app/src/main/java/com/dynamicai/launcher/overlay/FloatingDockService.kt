@@ -195,6 +195,10 @@ class FloatingDockService : Service() {
                     apps = AppRepository.sharedOrLoad(applicationContext)
                     rebuildContent()
                     log("apps loaded: ${apps.size}")
+                    // Нові іконки після зміни теми, встановлені й видалені додатки — без перезапуску дока
+                    AppRepository.shared.collect { fresh ->
+                        if (fresh.isNotEmpty() && fresh !== apps) { apps = fresh; rebuildContent() }
+                    }
                 } catch (t: Throwable) {
                     log("load apps: ${t.message}")
                 }

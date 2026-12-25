@@ -60,7 +60,7 @@ fun SettingsScreen(
                 "models" -> ModelsPage(vm, settings, onChange, actions)
                 "models:catalog" -> ModelCatalogPage(vm)
                 "models:advanced" -> ModelAdvancedPage(vm, settings, onChange, actions)
-                "look" -> LookPage(settings, onChange, actions)
+                "look" -> LookPage(vm, settings, onChange, actions)
                 "look:grid" -> GridPage(settings, onChange)
                 "home" -> HomePage(vm, settings, onChange, floatingDockActive, actions)
                 "home:dock" -> FloatingDockPage(settings, onChange, floatingDockActive, overlayPermissionGranted, actions)

@@ -245,11 +245,13 @@ private fun SystemDetailsDialog(snap: SystemStats.Snapshot?, onDismiss: () -> Un
     }
 }
 
-private object ProcIconCache {
+internal object ProcIconCache {
     private val map = ConcurrentHashMap<String, ImageBitmap>()
     private val failed = ConcurrentHashMap.newKeySet<String>()
 
     fun get(pkg: String): ImageBitmap? = map[pkg]
+
+    fun clear() { map.clear(); failed.clear() }
 
     suspend fun load(ctx: Context, pkg: String): ImageBitmap? {
         map[pkg]?.let { return it }

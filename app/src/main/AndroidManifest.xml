@@ -235,6 +235,7 @@
         <activity
             android:name=".VoiceChatActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.DynamicAI" />
 
         <!-- «Поділитися» зображенням з інших програм → питання асистентові про це зображення -->

@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.dynamicai.launcher.command.Command
 import com.dynamicai.launcher.data.AppsCache
 import com.dynamicai.launcher.llm.LlmModel
+import com.dynamicai.launcher.llm.ModelCatalog
 import com.dynamicai.launcher.llm.ModelRepository
 import com.dynamicai.launcher.macro.FocusModes
 import com.dynamicai.launcher.ocr.NativeLibManager
@@ -582,6 +583,11 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 delay(4000)
                 try { ensureLlmLoaded() } catch (t: Throwable) { Log.e("LLM_DEBUG", "preload failed: ${t.message}") }
             }
+        }
+        // Автокаталог моделей: раз на добу, коли запуск уже давно позаду
+        if (!Edition.CLOUD_ONLY) viewModelScope.launch {
+            delay(90_000)
+            try { ModelCatalog.refreshIfOld(app) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {}
         }
         Log.d("APPINIT", "init done")
     }
@@ -1293,22 +1299,30 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                     // Gemma 4: per-layer embeddings (1.37 ГБ) — без цього файлу MNN падає нативно
                     files["ple_embeddings_int4.bin"] = 1_000_000_000L
                 }
+                // Модель з автокаталогу: точний перелік файлів і розмірів відомий
+                if (model.files.isNotEmpty()) { files.clear(); model.files.forEach { files[it.name] = it.size } }
+                val totalMb = model.files.sumOf { it.size } / 1_000_000
+                var doneMb = 0L
                 val correctUrl = "https://huggingface.co/taobao-mnn/$repoName/resolve/main"
                 val downloader = ModelDownloader(getApplication())
 
                 for ((file, minSize) in files) {
                     if (downloadingModelId != modelId) return@launch
                     val target = File(targetDir, file)
-                    if (target.exists() && target.length() >= minSize) continue
+                    if (target.exists() && target.length() >= minSize) { doneMb += target.length() / 1_000_000; continue }
 
                     val url = "$correctUrl/$file"
                     downloader.downloadUrl(url, "mnn_models/$folderName/$file").collect { progress ->
                         if (progress is ModelDownloader.Progress.Downloading) {
-                            _downloadProgress.value = progress
+                            // Один відсоток на всю модель, а не на кожен файл окремо
+                            _downloadProgress.value = if (totalMb > 0) (doneMb + progress.downloadedMb).let {
+                                ModelDownloader.Progress.Downloading((it * 100 / totalMb).toInt().coerceAtMost(100), it, totalMb)
+                            } else progress
                         } else if (progress is ModelDownloader.Progress.Error) {
                             throw Exception(progress.message)
                         }
                     }
+                    doneMb += target.length() / 1_000_000
                 }
                 _downloadProgress.value = null
                 downloadingModelId = null
@@ -1321,8 +1335,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
                 _downloadTrigger.value = (_downloadTrigger.value ?: 0) + 1
             } catch (e: Exception) {
-                _downloadProgress.value = ModelDownloader.Progress.Error(e.message ?: "Помилка")
-                downloadingModelId = null
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _downloadProgress.value = ModelDownloader.Progress.Error(e.message ?: "Помилка")   // id лишаємо: помилка видна біля своєї моделі
             }
         }
     }

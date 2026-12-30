@@ -88,6 +88,7 @@ private val ENTRIES: List<Entry> = listOf(
     Entry("Перевірка Shizuku і Bluetooth", "system", "adb діагностика")
 ) + if (Edition.CLOUD_ONLY) emptyList() else listOf(
     Entry("Вибрати або завантажити модель", "models", "gemma qwen llm mnn litert gguf"),
+    Entry("Каталог моделей, нові моделі", "models:catalog", "завантажити hugging face опис"),
     Entry("Імпорт GGUF", "models:catalog", "llama.cpp файл"),
     Entry("GPU чи CPU, потоки, контекст", "models:advanced", "backend прискорювач температура llama"),
     Entry("Коли вивантажувати модель", "models:advanced", "пам'ять простій старт"),

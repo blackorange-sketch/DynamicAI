@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +32,7 @@ import com.dynamicai.launcher.Edition
 import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.llm.CloudLlm
 import com.dynamicai.launcher.llm.LlmModel
+import com.dynamicai.launcher.llm.ModelCatalog
 import com.dynamicai.launcher.llm.ModelDownloader
 import com.dynamicai.launcher.llm.ModelRepository
 import com.dynamicai.launcher.llm.PromptManager
@@ -70,7 +73,8 @@ internal fun ColumnScope.ModelsPage(vm: AppListViewModel, settings: LauncherSett
                     if (ready && !restarting) AppTheme.colors.success else AppTheme.colors.textSecondary
                 )
             }
-            LinkRow("Завантажити модель", "Gemma, Qwen, LFM або свій файл .gguf") { actions.openPage("models:catalog") }
+            val catalog by ModelCatalog.status.collectAsStateWithLifecycle()
+            LinkRow("Завантажити модель", if (catalog.fresh > 0) "Нових у каталозі: ${catalog.fresh}" else "Каталог з описами, оновлюється сам") { actions.openPage("models:catalog") }
             LinkRow("Точні параметри", "Прискорювач, пам'ять, промпти") { actions.openPage("models:advanced") }
         }
     }
@@ -124,9 +128,10 @@ private fun CloudGroup(settings: LauncherSettings, onChange: (LauncherSettings) 
     }
 }
 
-/** Список моделей: дотик вибирає завантажену або завантажує нову. Спільний для всіх рушіїв. */
+/** Список моделей: дотик вибирає завантажену або відкриває опис нової. Спільний для всіх рушіїв. */
 @Composable
 private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: Set<String>) {
+    var info by remember { mutableStateOf<LlmModel?>(null) }
     var toDelete by remember { mutableStateOf<LlmModel?>(null) }
     val progress by vm.downloadProgress.collectAsStateWithLifecycle()
     val c = AppTheme.colors
@@ -138,11 +143,11 @@ private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: 
         val error = progress.takeIf { mineNow } as? ModelDownloader.Progress.Error
         Row(
             Modifier.fillMaxWidth()
-                .clickable(enabled = loading == null && !current && (has || vm.downloadingModelId == null || error != null)) {
+                .clickable(enabled = loading == null && !current) {
                     when {
                         has -> vm.setCurrentModel(m.id)
-                        m.engine == "mnn" -> vm.downloadMnnModelById(m.id)
-                        else -> vm.downloadModel(m)
+                        error != null || m.repo.isEmpty() -> startDownload(vm, m)
+                        else -> info = m   // спершу опис і розмір, завантаження — кнопкою
                     }
                 }
                 .heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -163,16 +168,28 @@ private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: 
                     }
                     error != null -> Text("Не завантажилось: ${error.message}. Торкніться, щоб повторити.", color = c.danger, fontSize = 12.sp, lineHeight = 16.sp)
                     else -> Text(
-                        "${engineLabel(m)} · ${formatModelSize(m.sizeBytes)}" + if (current) " · вибрано" else "",
+                        "${engineLabel(m)} · ${formatModelSize(m.sizeBytes)}" + (if (current) " · вибрано" else "") +
+                            (if (m.created.isNotEmpty()) " · ${shortDate(m.created)}" else "") + (if (!ModelCatalog.supported(m)) " · ще не підтримується" else ""),
                         color = if (current) c.success else c.textSecondary, fontSize = 12.sp
                     )
                 }
             }
             if (current) Icon(Icons.Default.CheckCircle, contentDescription = "Вибрано", tint = c.success, modifier = Modifier.size(22.dp))
+            if (!has && loading == null && ModelCatalog.isRecent(m)) Text(
+                "нова", color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(c.accent.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 3.dp)
+            )
+            if (m.repo.isNotEmpty()) IconButton(onClick = { info = m }) {
+                Icon(Icons.Default.Info, contentDescription = "Про ${cleanName(m)}", tint = c.textMuted, modifier = Modifier.size(20.dp))
+            }
             if (has) IconButton(onClick = { toDelete = m }) {
                 Icon(Icons.Default.Delete, contentDescription = "Видалити ${cleanName(m)}", tint = c.textMuted, modifier = Modifier.size(20.dp))
             }
         }
+    }
+    info?.let { m ->
+        ModelInfoDialog(m, cleanName(m), downloaded = m.id in downloaded, busy = vm.downloadingModelId != null && progress is ModelDownloader.Progress.Downloading,
+            onDownload = { startDownload(vm, m); info = null }) { info = null }
     }
     toDelete?.let { m ->
         AnimatedAlertDialog(
@@ -197,7 +214,17 @@ private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: 
 internal fun ColumnScope.ModelCatalogPage(vm: AppListViewModel) {
     val downloaded by vm.downloadedModelIds.collectAsStateWithLifecycle()
     var engine by rememberSaveable { mutableStateOf("litert") }
-    val models = remember(downloaded, engine) { ModelRepository.AVAILABLE_MODELS.filter { it.engine == engine } }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val catalog by ModelCatalog.status.collectAsStateWithLifecycle()
+    val found by ModelCatalog.models.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) { ModelCatalog.refreshIfOld(ctx) }
+    // Лічильник «нові» гасне, коли сторінку закрили, — доти позначки ще видно
+    DisposableEffect(Unit) { onDispose { ModelCatalog.markSeen(ctx) } }
+    fun match(m: LlmModel) = m.engine == engine && (query.isBlank() || m.name.contains(query.trim(), ignoreCase = true))
+    val extra = remember(found, engine, query) { ModelRepository.discovered().filter(::match) }
+    val models = remember(downloaded, found, engine, query) { val ids = extra.map { it.id }.toSet(); ModelRepository.AVAILABLE_MODELS.filter { match(it) && it.id !in ids } }
 
     SettingsGroup {
         ChoiceRow("Рушій", listOf("litert" to "LiteRT", "gguf" to "llama.cpp", "mnn" to "MNN"), engine) { engine = it }
@@ -212,7 +239,19 @@ internal fun ColumnScope.ModelCatalogPage(vm: AppListViewModel) {
             NoteText("Процесор цього телефона не підтримує llama.cpp у цій збірці.", AppTheme.colors.danger)
         }
     }
-    SettingsGroup("Моделі") { ModelList(vm, models, downloaded) }
+    SettingsGroup {
+        FieldRow("Пошук", query, "Назва моделі") { query = it }
+        LinkRow(
+            if (catalog.checking) "Шукаю нові моделі…" else "Оновити каталог",
+            catalog.error ?: if (catalog.checkedAt > 0) "Перевірено ${android.text.format.DateUtils.getRelativeTimeSpanString(catalog.checkedAt)}" else "Ще не перевірявся",
+            arrow = false, enabled = !catalog.checking
+        ) { scope.launch { ModelCatalog.refresh(ctx) } }
+    }
+    if (models.isNotEmpty()) SettingsGroup("Перевірені") { ModelList(vm, models, downloaded) }
+    if (extra.isNotEmpty()) SettingsGroup("Знайдені автоматично") {
+        NoteText("Найновіші з Hugging Face, що підходять телефону за розміром. Ми їх не випробовували: деякі можуть не запуститися або погано знати українську.")
+        ModelList(vm, extra, downloaded)
+    }
 
     if (engine == "gguf") {
         val state by vm.ggufImport.collectAsStateWithLifecycle()
@@ -225,6 +264,10 @@ internal fun ColumnScope.ModelCatalogPage(vm: AppListViewModel) {
             }
         }
     }
+}
+
+private fun startDownload(vm: AppListViewModel, m: LlmModel) {
+    if (m.engine == "mnn") vm.downloadMnnModelById(m.id) else vm.downloadModel(m)
 }
 
 /** Модель ШІ → Точні параметри: усе, що звичайному користувачу міняти не треба. */

@@ -13,8 +13,20 @@ data class LlmModel(
     val sizeBytes: Long,
     val fileName: String,
     val supportedBackends: List<String> = listOf("CPU", "GPU"),
-    val engine: String = "litert"  // "litert" | "mnn" | "gguf"
-)
+    val engine: String = "litert",  // "litert" | "mnn" | "gguf"
+    // Заповнює автокаталог (ModelCatalog)
+    private val repoName: String = "",
+    val created: String = "",       // РРРР-ММ-ДД
+    val modified: String = "",
+    val downloads: Int = 0,
+    val needs: String = "",         // найменша версія LiteRT-LM для цього файлу
+    val files: List<CatalogRules.RepoFile> = emptyList()   // усі файли папки MNN
+) {
+    /** Сторінка на Hugging Face; у вбудованих моделей береться з адреси файлу. */
+    val repo: String get() = repoName.ifEmpty {
+        if ("huggingface.co/" in url) url.substringAfter("huggingface.co/").split('/').take(2).joinToString("/") else ""
+    }
+}
 
 object ModelRepository {
     /** Папка GGUF-моделей (і завантажених, і імпортованих) у filesDir. */
@@ -72,7 +84,8 @@ object ModelRepository {
     /** Перечитує gguf_models/: файли, яких немає серед готових, стають «імпортованими» моделями. */
     fun refreshImported(context: Context) {
         legacyPresent = LEGACY_MODELS.filter { m -> getModelFile(context, m).exists() }
-        val known = (GGUF_MODELS + LEGACY_MODELS).map { it.fileName }.toSet()
+        ModelCatalog.load(context)
+        val known = (GGUF_MODELS + LEGACY_MODELS + ModelCatalog.models.value).map { it.fileName }.toSet()
         val dir = File(context.filesDir, GGUF_DIR)
         imported = dir.listFiles().orEmpty()
             .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && "$GGUF_DIR/${it.name}" !in known }
@@ -89,7 +102,18 @@ object ModelRepository {
     /** Застарілі моделі, які вже лежать на пристрої. */
     @Volatile private var legacyPresent: List<LlmModel> = emptyList()
 
-    val AVAILABLE_MODELS: List<LlmModel> get() = BASE_MODELS + GGUF_MODELS + legacyPresent + imported
+    val AVAILABLE_MODELS: List<LlmModel> get() = BASE_MODELS + GGUF_MODELS + legacyPresent + discovered() + imported
+
+    private fun signature(m: LlmModel) = Triple(m.engine, CatalogRules.key(m.repo), if (m.engine == "mnn") "" else CatalogRules.quant(m.url))
+    private val builtIn by lazy { (BASE_MODELS + GGUF_MODELS).map(::signature).toSet() }
+    private val builtInIds by lazy { (BASE_MODELS + GGUF_MODELS + LEGACY_MODELS).map { it.id }.toSet() }
+    /** Знайдене автокаталогом, крім того, що вже є серед перевірених. */
+    fun discovered(): List<LlmModel> {
+        val all = ModelCatalog.models.value
+        discoveredOf?.let { (src, res) -> if (src === all) return res }   // список питають часто, а міняється він раз на добу
+        return all.filter { signature(it) !in builtIn && it.id !in builtInIds }.also { discoveredOf = all to it }
+    }
+    @Volatile private var discoveredOf: Pair<List<LlmModel>, List<LlmModel>>? = null
 
     private val BASE_MODELS = listOf(
         // ===== LiteRT-LM (розміри — реальні розміри файлів) =====
@@ -335,7 +359,8 @@ object ModelRepository {
                 val gemmaComplete = !model.fileName.contains("gemma", ignoreCase = true) ||
                     listOf("ple_embeddings_int4.bin", "audio.mnn.weight", "visual.mnn.weight").all { File(dir, it).exists() }
                 Log.d("MNN_SCAN", "Model ${model.id} (${model.fileName}): dir=$hasDir, llm=$hasLlm, weight=$hasWeight, tok=$hasTokenizer, complete=$gemmaComplete")
-                hasDir && hasLlm && hasWeight && hasTokenizer && gemmaComplete
+                if (model.files.isNotEmpty()) model.files.all { File(dir, it.name).length() >= it.size }
+                else hasDir && hasLlm && hasWeight && hasTokenizer && gemmaComplete
             } else {
                 File(context.filesDir, model.fileName).exists()
             }

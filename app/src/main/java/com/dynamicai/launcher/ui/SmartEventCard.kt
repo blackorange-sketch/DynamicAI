@@ -61,7 +61,7 @@ internal fun rememberEventHighlight(spans: List<EventSpan>): VisualTransformatio
     }
 }
 
-private fun whenText(e: ParsedEvent): String {
+internal fun eventWhen(e: ParsedEvent): String {
     val today = LocalDate.now(); val d = e.start.toLocalDate()
     val day = when (d) {
         today -> "сьогодні"; today.plusDays(1) -> "завтра"
@@ -109,7 +109,7 @@ internal fun SmartEventCard(event: ParsedEvent, state: EventCardState, onDone: (
             .background(c.glassBackground).padding(14.dp)
     ) {
         Text(event.title, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(whenText(event), color = c.accent, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        Text(eventWhen(event), color = c.accent, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
         val clash = if (event.allDay || event.reminder) null else {
             val z = ZoneId.systemDefault(); val a = event.start.atZone(z).toInstant().toEpochMilli(); val b = event.end.atZone(z).toInstant().toEpochMilli()
             busy.firstOrNull { it.begin < b && it.end > a }

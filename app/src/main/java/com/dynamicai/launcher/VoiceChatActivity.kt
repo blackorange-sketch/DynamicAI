@@ -24,6 +24,33 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
+import com.dynamicai.launcher.overlay.BuddyMood
+import com.dynamicai.launcher.overlay.OrbBuddy
+import com.dynamicai.launcher.suggestion.EventParser
+import com.dynamicai.launcher.suggestion.ParsedEvent
+import com.dynamicai.launcher.ui.AnswerSteps
+import com.dynamicai.launcher.ui.ChatWelcome
+import com.dynamicai.launcher.ui.EventCardState
+import com.dynamicai.launcher.ui.LiveBubble
+import com.dynamicai.launcher.ui.MicWave
+import com.dynamicai.launcher.ui.MicWaveBars
+import com.dynamicai.launcher.ui.SmartEventCard
+import com.dynamicai.launcher.ui.eventWhen
+import com.dynamicai.launcher.ui.inputGlow
+import com.dynamicai.launcher.ui.rememberEventHighlight
+import com.dynamicai.launcher.ui.stateGlow
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -169,6 +196,14 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
     }
     var showClearDialog by remember { mutableStateOf(false) }
     var showArchive by remember { mutableStateOf(false) }
+    val wave = remember { MicWave() }
+    var heard by remember { mutableStateOf("") }          // те, що розпізнавач чує просто зараз
+    val steps = remember { mutableStateListOf<String>() }  // «шукаю → читаю → пишу»
+    var live by remember { mutableStateOf("") }            // відповідь, поки вона пишеться
+    var offered by remember { mutableStateOf<ParsedEvent?>(null) }
+    val greeting = remember { listOf("Чим допомогти?", "Слухаю вас", "Що робимо?").random() }
+    fun parseEvent(t: String) = EventParser.parse(t, java.time.LocalDateTime.now(), vm.contacts.value.map { it.name })
+        ?.takeIf { it.reminder || !vm.isCommand(t) }
 
     /** Відправляє запит моделі. addUserMessage=false — для повтору останнього запиту. */
     fun sendQuery(text: String, addUserMessage: Boolean = true) {
@@ -181,9 +216,8 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             activeJob = scope.launch {
                 voiceState = VoiceState.THINKING
                 stopListening()
-                ChatHistoryManager.addMessage("status", "Дивлюся на зображення…")
-                val r = vm.chatEngine.visionAnswer(question, image)
-                ChatHistoryManager.removeStatus()
+                steps.clear(); steps.add("Дивлюся на зображення…")
+                val r = try { vm.chatEngine.visionAnswer(question, image) } finally { steps.clear() }
                 val failed = r.startsWith("Помилка") || r.startsWith("Щоб аналізувати")
                 if (failed) {
                     ChatHistoryManager.addMessage("error", r)
@@ -205,6 +239,22 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         if (addUserMessage && text == lastSentText && now - lastSentAt < 2000) return
         if (addUserMessage) { lastSentText = text; lastSentAt = now }
         if (addUserMessage) ChatHistoryManager.addMessage("user", text)
+        heard = ""; live = ""; steps.clear()
+        // «Нагадай купити хліб завтра о 9»: точний час відомий, тож модель не потрібна
+        val event = parseEvent(text)
+        if (event != null && event.reminder && !vm.isCommand(text)) {
+            val at = event.start.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val reply = if (at <= now) "Цей час уже минув. Скажіть інший." else {
+                com.dynamicai.launcher.alarm.Reminders.schedule(ctx, event.title, at)
+                "Нагадаю ${eventWhen(event)}: ${event.title}"
+            }
+            ChatHistoryManager.addMessage("assistant", reply)
+            stopListening()
+            voiceState = VoiceState.SPEAKING
+            vm.tts.speakWithCallback(reply) { MainScope().launch { delay(400); voiceState = VoiceState.LISTENING } }
+            return
+        }
+        offered = event?.takeIf { !it.allDay }
         val historyStr = ChatHistoryManager.currentTopic()
             .dropLast(1).takeLast(16)
             .joinToString("\n") { msg ->
@@ -215,10 +265,17 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             text, historyStr, vm, scope,
             { voiceState = it },
             { m ->
-                if (m.role != "status") ChatHistoryManager.removeStatus()
-                ChatHistoryManager.addMessage(m.role, m.content, m.action)
+                if (m.role == "status") {
+                    // «Думаю» — лише поки не відомо, що саме робиться
+                    if (steps.size == 1 && steps[0] == THINKING) steps.clear()
+                    if (steps.lastOrNull() != m.content) steps.add(m.content)
+                } else {
+                    steps.clear(); live = ""
+                    ChatHistoryManager.addMessage(m.role, m.content, m.action)
+                }
             },
-            { stopListening() }
+            { stopListening() },
+            { piece -> live = visibleAnswer(piece) }
         )
     }
 
@@ -228,18 +285,19 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { voiceState = VoiceState.LISTENING }
+                override fun onReadyForSpeech(params: Bundle?) { voiceState = VoiceState.LISTENING; heard = "" }
                 override fun onBeginningOfSpeech() {
                     if (voiceState == VoiceState.SPEAKING) {
                         vm.tts.stop()
                         voiceState = VoiceState.LISTENING
                     }
                 }
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) { wave.push(rmsdB) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) {
                     voiceState = VoiceState.IDLE
+                    heard = ""; wave.clear()
                     if (OfflineSpeech.isMissingLanguage(error)) {
                         Toast.makeText(ctx, OfflineSpeech.HINT, Toast.LENGTH_LONG).show()
                         return
@@ -255,13 +313,16 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 }
                 override fun onResults(results: Bundle?) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                    heard = ""; wave.clear()
                     if (text.isNotBlank()) {
                         sendQuery(text)
                     } else {
                         voiceState = VoiceState.IDLE
                     }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard = it }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
@@ -280,7 +341,9 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         activeJob?.cancel()
         activeJob = null
         vm.tts.stop()
-        ChatHistoryManager.removeStatus()
+        // Написане до зупинки лишаємо на екрані
+        if (live.isNotBlank()) ChatHistoryManager.addMessage("assistant", live.trim())
+        steps.clear(); live = ""
         voiceState = VoiceState.LISTENING
         startListening()
     }
@@ -323,13 +386,6 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         if (!initialQuery.isNullOrBlank()) {
             sendQuery(initialQuery)
         } else if (messages.isEmpty()) {
-            val greeting = when ((0..2).random()) {
-                0 -> "Системи онлайн. Чим можу допомогти?"
-                1 -> "Слухаю вас."
-                else -> "Я готовий."
-            }
-            ChatHistoryManager.addMessage("assistant", greeting)
-            
             // Говоримо привітання і ТІЛЬКИ ПОТІМ вмикаємо мікрофон
             vm.tts.speakWithCallback(greeting) {
                 if (shouldListen.value) startListening()
@@ -339,62 +395,50 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppTheme.colors.backdropEnd)
-    ) {
-        // Жива аврора + частинки на фоні; колір залежить від стану (слухає / думає / говорить)
-        AuroraBackground(voiceState = voiceState, modifier = Modifier.fillMaxSize())
+    val c = AppTheme.colors
+    val visible = messages.filter { it.role != "status" }
+    val busy = voiceState == VoiceState.THINKING || voiceState == VoiceState.SPEAKING || steps.isNotEmpty()
+    val empty = visible.isEmpty() && steps.isEmpty() && live.isEmpty()
+    val maxBubble = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
+    val glow = animateColorAsState(stateColor(voiceState, c), tween(900), label = "chatGlow")
+    val typed = remember(query) { if (query.isBlank()) null else parseEvent(query) }
+    val card = typed?.takeIf { !it.allDay || it.reminder } ?: offered
+    val cardState = remember { EventCardState() }
+    val send: () -> Unit = {
+        if (query.isNotBlank() || pendingImage != null) { val q = query; query = ""; sendQuery(q) }
+    }
 
-        // JARVIS Орб на задньому плані
-        JarvisOrb(
-            voiceState = voiceState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.6f)
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 40.dp)
-        )
-
-        Column(
-            modifier = Modifier.fillMaxSize().statusBarsPadding().padding(AppDims.spaceL)
-        ) {
-            val visible = messages.filter { it.role != "status" }
-            val busy = voiceState == VoiceState.THINKING || voiceState == VoiceState.SPEAKING
-            val maxBubble = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Голосовий асистент", color = AppTheme.colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(modifier = Modifier.size(38.dp), onClick = {
-                        imagePicker.launch(
-                            androidx.activity.result.PickVisualMediaRequest(
-                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
-                            )
-                        )
-                    }) {
-                        Text("🖼", fontSize = 16.sp)
-                    }
-                    IconButton(modifier = Modifier.size(38.dp), onClick = { showArchive = true }) {
-                        Text("🕘", fontSize = 16.sp)
-                    }
-                    if (visible.isNotEmpty()) {
-                        IconButton(modifier = Modifier.size(38.dp), onClick = { showClearDialog = true }) {
-                            Text("＋", color = AppTheme.colors.textSecondary, fontSize = 20.sp)
-                        }
-                    }
-                    GlassCloseButton(onClick = onClose)
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.backdropEnd).stateGlow { glow.value }.systemBarsPadding().imePadding()) {
+        val headerH = 56.dp
+        Column(Modifier.fillMaxSize().padding(horizontal = AppDims.spaceL)) {
+            Row(Modifier.fillMaxWidth().height(headerH), verticalAlignment = Alignment.CenterVertically) {
+                // Місце персонажа: сам він — окремий шар і переїжджає сюди з центру
+                val lead by animateDpAsState(if (empty) 0.dp else 52.dp, spring(dampingRatio = 0.85f, stiffness = 260f), label = "lead")
+                Spacer(Modifier.width(lead))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            steps.isNotEmpty() || voiceState == VoiceState.THINKING -> "Думаю"
+                            voiceState == VoiceState.SPEAKING -> "Говорю"
+                            voiceState == VoiceState.LISTENING -> "Слухаю"
+                            else -> "Асистент"
+                        }, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+                    )
+                    ModelChip(vm)
                 }
+                HeaderIcon(Icons.Default.History, "Історія розмов") { showArchive = true }
+                if (visible.isNotEmpty()) HeaderIcon(Icons.Default.AddComment, "Нова розмова") { showClearDialog = true }
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    HeaderIcon(Icons.Default.MoreVert, "Ще") { menu = true }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Пошук в інтернеті") }, onClick = { menu = false; try { ctx.startActivity(Intent(Intent.ACTION_WEB_SEARCH)) } catch (_: Throwable) {} })
+                        DropdownMenuItem(text = { Text("AI-центр") }, onClick = { menu = false; ctx.startActivity(Intent(ctx, AiHubActivity::class.java)) })
+                        DropdownMenuItem(text = { Text("Wild Rift") }, onClick = { menu = false; ctx.startActivity(Intent(ctx, WildRiftAdvisorActivity::class.java)) })
+                    }
+                }
+                GlassCloseButton(onClick = onClose)
             }
-
-            // Швидкий вибір моделі + статус рушія
-            ModelChip(vm)
-            Spacer(modifier = Modifier.height(AppDims.spaceM))
 
             if (showClearDialog) {
                 AnimatedAlertDialog(
@@ -426,34 +470,18 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 )
             }
 
-            // Статус "Думаю…"
-            val currentStatus = messages.lastOrNull { it.role == "status" }
-            if (currentStatus != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = AppDims.spaceXS),
-                    horizontalArrangement = Arrangement.Start
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(AppDims.radiusS))
-                            .background(AppTheme.colors.accentDark.copy(alpha = 0.15f))
-                            .padding(horizontal = AppDims.spaceM, vertical = 6.dp)
-                    ) {
-                        Text(currentStatus.content, color = AppTheme.colors.accent, fontSize = 12.sp)
-                    }
+
+            // Автопрокрутка: до нового повідомлення плавно, за текстом, що пишеться, — одразу
+            val tail = visible.size + (if (steps.isNotEmpty() || live.isNotEmpty()) 1 else 0)
+            LaunchedEffect(tail) { if (tail > 0) listState.animateScrollToItem(tail - 1) }
+            LaunchedEffect(live.length / 24) { if (live.isNotEmpty() && !listState.isScrollInProgress) listState.scrollToItem(tail - 1, 100_000) }
+
+            if (empty) {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height((this@BoxWithConstraints.maxHeight * 0.10f) + BIG_BUDDY + 20.dp - headerH / 2))
+                    ChatWelcome(greeting, onIdea = { idea -> if (idea.endsWith(' ')) query = idea else sendQuery(idea) })
                 }
-            }
-
-            // Автопрокрутка до нового повідомлення
-            LaunchedEffect(visible.size, currentStatus != null) {
-                if (visible.isNotEmpty()) listState.animateScrollToItem(visible.lastIndex)
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(AppDims.spaceS)
-            ) {
+            } else LazyColumn(state = listState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppDims.spaceS)) {
                 items(visible) { msg ->
                     if (msg.role == "topic") {
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -482,10 +510,12 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                         }
                     }
                 }
+                if (steps.isNotEmpty() && live.isEmpty()) item(key = "steps") { AnswerSteps(steps) }
+                if (live.isNotEmpty()) item(key = "live") { LiveBubble(live) }
             }
 
-            Spacer(modifier = Modifier.height(AppDims.spaceL))
-
+            Spacer(Modifier.height(AppDims.spaceS))
+            if (card != null) SmartEventCard(card, cardState, onDone = { offered = null; if (typed != null) query = "" })
             // Додане зображення: наступне питання (текстом або голосом) буде про нього
             pendingImage?.let { img ->
                 val thumb = remember(img) {
@@ -523,66 +553,78 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                     )
                 }
             }
+            val listening = voiceState == VoiceState.LISTENING && query.isEmpty()
+            var focused by remember { mutableStateOf(false) }
+            val lit = animateFloatAsState(if (listening) 1f else if (focused) 0.6f else 0f, tween(500), label = "inputGlow")
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(AppTheme.colors.glassBackground)
-                    .border(1.dp, AppTheme.colors.glassBorder, RoundedCornerShape(22.dp))
-                    .padding(4.dp),
+                Modifier.fillMaxWidth().inputGlow(c.accent) { lit.value }
+                    .clip(RoundedCornerShape(26.dp)).background(c.glassBackground).border(1.dp, c.glassBorder, RoundedCornerShape(26.dp)).padding(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.weight(1f).padding(horizontal = AppDims.spaceM),
-                    textStyle = TextStyle(color = AppTheme.colors.textPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(AppTheme.colors.accent),
-                    decorationBox = { inner ->
-                        if (query.isEmpty()) Text("Запитай або скажи…", color = AppTheme.colors.textMuted, fontSize = 14.sp)
-                        inner()
-                    }
-                )
-                if (busy) {
-                    // Стоп: зупиняє очікування відповіді та озвучення
-                    Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape).background(AppTheme.colors.danger.copy(alpha = 0.18f)).clickable { stopGeneration() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(modifier = Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(AppTheme.colors.danger))
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape).background(AppTheme.colors.accent.copy(alpha = 0.18f)).clickable {
-                            if (query.isNotBlank() || pendingImage != null) {
-                                sendQuery(query)
-                                query = ""
-                            }
-                        },
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Default.Send, contentDescription = "Надіслати", tint = AppTheme.colors.accent, modifier = Modifier.size(18.dp)) }
+                HeaderIcon(Icons.Default.Image, "Додати зображення") {
+                    imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-
-                Box(
-                    modifier = Modifier.size(36.dp).clip(CircleShape).background(if (voiceState == VoiceState.LISTENING) AppTheme.colors.success.copy(alpha = 0.2f) else Color.Transparent).clickable { startListening() },
-                    contentAlignment = Alignment.Center
-                ) { Icon(MicIcon, contentDescription = "Мікрофон", tint = if (voiceState == VoiceState.LISTENING) AppTheme.colors.success else AppTheme.colors.textSecondary, modifier = Modifier.size(20.dp)) }
+                Box(Modifier.weight(1f).padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) {
+                    // Хвиля показує, що мікрофон справді чує; щойно з'являються слова — видно слова
+                    if (listening && heard.isEmpty() && !focused) MicWaveBars(wave, Modifier.fillMaxWidth().height(26.dp))
+                    BasicTextField(
+                        value = query, onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                        textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp, lineHeight = 20.sp), cursorBrush = SolidColor(c.accent), maxLines = 4,
+                        visualTransformation = rememberEventHighlight(typed?.spans.orEmpty()),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
+                        decorationBox = { inner ->
+                            if (query.isEmpty()) {
+                                if (heard.isNotEmpty()) Text(heard, color = c.accent, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 3)
+                                else if (!listening || focused) Text("Запитайте або скажіть…", color = c.textMuted, fontSize = 15.sp)
+                            }
+                            inner()
+                        }
+                    )
+                }
+                val stop = busy && query.isBlank()
+                val micOn = voiceState == VoiceState.LISTENING
+                RoundAction(
+                    icon = when { stop -> Icons.Default.Stop; query.isNotBlank() || pendingImage != null -> Icons.Default.ArrowUpward; else -> MicIcon },
+                    label = when { stop -> "Зупинити"; query.isNotBlank() || pendingImage != null -> "Надіслати"; micOn -> "Вимкнути мікрофон"; else -> "Увімкнути мікрофон" },
+                    color = when { stop -> c.danger; query.isNotBlank() || pendingImage != null || micOn -> c.accent; else -> c.textPrimary.copy(alpha = 0.16f) }
+                ) {
+                    when {
+                        stop -> stopGeneration()
+                        query.isNotBlank() || pendingImage != null -> send()
+                        micOn -> { shouldListen.value = false; stopListening(); heard = ""; wave.clear(); voiceState = VoiceState.IDLE }
+                        else -> { shouldListen.value = true; startListening() }
+                    }
+                }
             }
-
-            Spacer(modifier = Modifier.height(AppDims.spaceM))
-
-            // Чіпи прокручуються, щоб не вилазити на вузьких екранах
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(AppDims.spaceS)
-            ) {
-                LiquidChip("Пошук", AppTheme.colors.accent) { ctx.startActivity(Intent(Intent.ACTION_WEB_SEARCH)) }
-                LiquidChip("Переклад", AppTheme.colors.warning) { query = "Переклади на англійську: " }
-                LiquidChip("AI", AppTheme.colors.accentDark) { ctx.startActivity(Intent(ctx, AiHubActivity::class.java)) }
-                LiquidChip("Wild Rift", AppTheme.colors.purple) { ctx.startActivity(Intent(ctx, WildRiftAdvisorActivity::class.java)) }
-            }
-            Spacer(modifier = Modifier.height(AppDims.spaceS))
+            Spacer(Modifier.height(AppDims.spaceM))
         }
+
+        // Персонаж: у порожньому чаті великий по центру, у розмові — маленький у шапці
+        val f by animateFloatAsState(if (empty) 0f else 1f, spring(dampingRatio = 0.78f, stiffness = 190f), label = "buddyMove")
+        val density = LocalDensity.current
+        val small = 42f / BIG_BUDDY.value
+        OrbBuddy(
+            mood = when {
+                steps.isNotEmpty() || voiceState == VoiceState.THINKING -> BuddyMood.THINK
+                voiceState == VoiceState.SPEAKING -> BuddyMood.SPEAK
+                voiceState == VoiceState.LISTENING -> BuddyMood.LISTEN
+                visible.lastOrNull()?.role == "error" -> BuddyMood.ERROR
+                else -> BuddyMood.IDLE
+            },
+            size = BIG_BUDDY, micLevel = { wave.level() },
+            onTap = { if (busy) stopGeneration() else { shouldListen.value = true; startListening() } },
+            modifier = Modifier.align(Alignment.TopStart).graphicsLayer {
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                val sc = 1f + (small - 1f) * f
+                scaleX = sc; scaleY = sc
+                with(density) {
+                    val x0 = (maxWidth.toPx() - size.width) / 2; val y0 = maxHeight.toPx() * 0.10f + headerH.toPx() / 2
+                    translationX = x0 + (AppDims.spaceL.toPx() - x0) * f
+                    translationY = y0 + ((headerH.toPx() - size.height * small) / 2 - y0) * f
+                }
+            }
+        )
 
         if (showArchive) {
             ChatArchiveScreen(
@@ -590,6 +632,29 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 onClose = { showArchive = false }
             )
         }
+    }
+}
+
+private val BIG_BUDDY = 124.dp
+private const val THINKING = "Думаю…"
+
+/** Текст відповіді без службового блоку роздумів, який деякі моделі пишуть на початку. */
+private fun visibleAnswer(raw: String): String {
+    val t = raw.trimStart()
+    if (!t.startsWith("<")) return raw
+    if (t.startsWith("<think>")) return t.substringAfter("</think>", "").trimStart()
+    return if ("<think>".startsWith(t)) "" else raw   // тег ще дописується
+}
+
+@Composable
+private fun HeaderIcon(icon: ImageVector, label: String, onClick: () -> Unit) =
+    IconButton(modifier = Modifier.size(40.dp), onClick = onClick) { Icon(icon, contentDescription = label, tint = AppTheme.colors.textSecondary, modifier = Modifier.size(21.dp)) }
+
+@Composable
+private fun RoundAction(icon: ImageVector, label: String, color: Color, onClick: () -> Unit) {
+    val bg by animateColorAsState(color, tween(220), label = "action")
+    Box(Modifier.size(42.dp).clip(CircleShape).background(bg).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        androidx.compose.animation.AnimatedContent(icon, label = "actionIcon") { Icon(it, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp)) }
     }
 }
 
@@ -816,125 +881,6 @@ fun AuroraBackground(voiceState: VoiceState, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun JarvisOrb(voiceState: VoiceState, modifier: Modifier = Modifier) {
-    val tr = rememberInfiniteTransition(label = "jarvis")
-    val primaryColor by animateColorAsState(stateColor(voiceState, AppTheme.colors), tween(1000), label = "color")
-
-    val phase by tr.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart), label = "phase"
-    )
-    val pulse by tr.animateFloat(
-        initialValue = 0.92f, targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse"
-    )
-    // Амплітуда «дихання» контуру: спокійно в очікуванні, жвавіше коли говорить
-    val wobble by animateFloatAsState(
-        targetValue = when (voiceState) {
-            VoiceState.SPEAKING -> 0.09f
-            VoiceState.THINKING -> 0.06f
-            VoiceState.LISTENING -> 0.045f
-            else -> 0.025f
-        },
-        animationSpec = tween(900), label = "wobble"
-    )
-    val rippleAlpha by animateFloatAsState(
-        targetValue = if (voiceState == VoiceState.IDLE) 0.08f else 0.28f,
-        animationSpec = tween(900), label = "ripple"
-    )
-    // Зовнішнє кільце й орбітальні точки плавно з'являються/зникають зі зміною стану
-    val outerAlpha by animateFloatAsState(
-        targetValue = if (voiceState == VoiceState.IDLE) 0.08f else 0.3f,
-        animationSpec = tween(1200), label = "outer"
-    )
-    val orbitAlpha by animateFloatAsState(
-        targetValue = if (voiceState == VoiceState.IDLE) 0.25f else 1f,
-        animationSpec = tween(1200), label = "orbit"
-    )
-    val core = AppTheme.colors.textPrimary
-
-    Canvas(modifier = modifier) {
-        val center = this.center
-        val baseRadius = size.minDimension * 0.22f
-        val a = (2.0 * Math.PI * phase).toFloat()
-
-        // 1. Зовнішнє світіння
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryColor.copy(alpha = 0.18f), Color.Transparent),
-                center = center, radius = baseRadius * 2.8f
-            ),
-            radius = baseRadius * 2.8f, center = center
-        )
-
-        // 2. Хвилі: назовні, коли говорить/думає; досередини, коли слухає
-        for (j in 0 until 3) {
-            val p = ((phase * 8f) + j / 3f) % 1f
-            // Плавна поява і зникнення: огинаюча sin²(πp) — на початку й наприкінці хвиля непомітна
-            val sp = kotlin.math.sin(Math.PI * p).toFloat()
-            val env = sp * sp
-            // easeInOut для радіуса: хвиля рухається м'яко, без ривків
-            val e = p * p * (3f - 2f * p)
-            val r = if (voiceState == VoiceState.LISTENING) baseRadius * (2.1f - 1.2f * e) else baseRadius * (0.9f + 1.4f * e)
-            drawCircle(
-                color = primaryColor.copy(alpha = rippleAlpha * env),
-                radius = r, center = center,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-        }
-
-        // 3. Живі органічні кільця (хвилястий контур)
-        fun blobPath(radius: Float, ph: Float, dir: Float): Path {
-            val path = Path()
-            val steps = 96
-            for (n in 0..steps) {
-                val th = (n.toFloat() / steps) * 2f * Math.PI.toFloat()
-                val r = radius * (1f + wobble * sin(3f * th + dir * 2f * a + ph) + wobble * 0.6f * sin(5f * th - dir * 3f * a + ph * 2f))
-                val x = center.x + r * cos(th)
-                val y = center.y + r * sin(th)
-                if (n == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            path.close()
-            return path
-        }
-        drawPath(blobPath(baseRadius * 1.15f, 0f, 1f), primaryColor.copy(alpha = 0.75f), style = Stroke(width = 2.dp.toPx()))
-        drawPath(blobPath(baseRadius * 1.35f, 2f, -1f), primaryColor.copy(alpha = 0.45f), style = Stroke(width = 1.5.dp.toPx()))
-        drawPath(blobPath(baseRadius * 1.55f, 4f, 1f), primaryColor.copy(alpha = outerAlpha * (0.8f + 0.2f * kotlin.math.sin(a * 2f))), style = Stroke(width = 1.dp.toPx()))
-
-        // 4. Ядро (пульсуюче світло)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(core.copy(alpha = 0.95f), primaryColor.copy(alpha = 0.65f), Color.Transparent),
-                center = center, radius = baseRadius * 0.85f * pulse
-            ),
-            radius = baseRadius * 0.85f * pulse, center = center
-        )
-
-        // 5. Три світні точки, що обертаються навколо
-        for (d in 0 until 3) {
-            val ang = a * (if (voiceState == VoiceState.THINKING) 3f else 1f) + d * 2.0943952f
-            val pos = Offset(center.x + baseRadius * 1.9f * cos(ang), center.y + baseRadius * 1.9f * sin(ang))
-            drawCircle(color = primaryColor.copy(alpha = 0.35f * orbitAlpha), radius = 7.dp.toPx(), center = pos)
-            drawCircle(color = core.copy(alpha = 0.9f * orbitAlpha), radius = 2.5.dp.toPx(), center = pos)
-        }
-    }
-}
-
-@Composable
-fun LiquidChip(label: String, color: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(color.copy(alpha = 0.2f))
-            .border(0.5.dp, color.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(label, color = AppTheme.colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
 /** Обрізає відповідь приблизно до maxTokens (≈1,7 символа на токен для кирилиці) по межі речення. */
 fun limitAnswer(text: String, maxTokens: Int): String {
     val maxChars = (maxTokens * 2).coerceAtLeast(200)
@@ -981,7 +927,8 @@ class SentenceSplitter(private val onSentence: (String) -> Unit) {
 
 fun processQuery(
     text: String, history: String, vm: AppListViewModel, scope: CoroutineScope,
-    onStateChange: (VoiceState) -> Unit, onMessage: (ChatMessage) -> Unit, stopListening: () -> Unit
+    onStateChange: (VoiceState) -> Unit, onMessage: (ChatMessage) -> Unit, stopListening: () -> Unit,
+    onLive: (String) -> Unit = {}
 ): Job {
     onStateChange(VoiceState.THINKING)
     stopListening()
@@ -1062,8 +1009,16 @@ fun processQuery(
             }
 
             val onStatus: (String) -> Unit = { st -> onMessage(ChatMessage("status", st)) }
+            // Текст на екрані росте разом із відповіддю; оновлюємо до ~12 разів за секунду
+            val acc = StringBuilder(); var shownAt = 0L
+            val feed: (String) -> Unit = { token ->
+                splitter.feed(token)
+                acc.append(token)
+                val t = System.currentTimeMillis()
+                if (t - shownAt >= 80 && job?.isActive != false) { shownAt = t; val now = acc.toString(); scope.launch { if (job?.isActive != false) onLive(now) } }
+            }
             var rawAnswer = if (simple) {
-                vm.chatEngine.simpleAnswer(text, { token -> splitter.feed(token) }, history, onStatus)
+                vm.chatEngine.simpleAnswer(text, feed, history, onStatus)
             } else {
                 vm.chatEngine.answerWithAgent(text, history)
             }
@@ -1073,7 +1028,7 @@ fun processQuery(
                 usedCloud = false
                 if (!localOrFail()) return@launch
                 onStatus("Хмара недоступна, відповідає локальна модель…")
-                rawAnswer = vm.chatEngine.simpleAnswer(text, { token -> splitter.feed(token) }, history, onStatus, allowCloud = false)
+                rawAnswer = vm.chatEngine.simpleAnswer(text, feed, history, onStatus, allowCloud = false)
             }
             val sourcesBlock = if (usedCloud) vm.chatEngine.takeSources() else ""
             // Довга відповідь не влазить у повідомлення і довго озвучується — обрізаємо за реченням

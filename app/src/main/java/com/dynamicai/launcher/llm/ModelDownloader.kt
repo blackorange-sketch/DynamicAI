@@ -12,8 +12,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 
 class ModelDownloader(private val context: Context) {
 
@@ -36,13 +34,13 @@ class ModelDownloader(private val context: Context) {
     fun downloadUrl(url: String, fileName: String): Flow<Progress> = flow {
         println("DYN_LLM: downloadUrl START url=$url fileName=$fileName")
         Log.e("ModelDownloader", "=== downloadUrl START url=$url fileName=$fileName ===")
-        val client = trustAllSslClient(
-            OkHttpClient.Builder()
-                .connectTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .readTimeout(300, TimeUnit.SECONDS)
-        )
+        // Звичайна перевірка сертифікатів: раніше її було вимкнено, і в чужій мережі файл моделі могли підмінити
+        val client = OkHttpClient.Builder()
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .readTimeout(300, TimeUnit.SECONDS)
+            .build()
 
         val request = Request.Builder()
             .url(url)
@@ -71,14 +69,25 @@ class ModelDownloader(private val context: Context) {
             }
             val total = body.contentLength()
             var downloaded: Long = 0
+            var shownAt = 0L
+            // Місця має вистачити на файл і невеликий запас, інакше телефон зависне на повному сховищі
+            if (total > 0 && context.filesDir.usableSpace < total + 300_000_000L) {
+                emit(Progress.Error("бракує місця, потрібно %.1f ГБ".format((total + 300_000_000L) / 1e9)))
+                response.close()
+                return@flow
+            }
 
             body.byteStream().use { input ->
                 tempFile.outputStream().use { output ->
-                    val buffer = ByteArray(8192)
+                    val buffer = ByteArray(256 * 1024)
                     var bytesRead: Int
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
                         downloaded += bytesRead
+                        // Чотири оновлення за секунду замість сотень: інакше прогрес сам навантажує інтерфейс
+                        val tick = System.currentTimeMillis()
+                        if (tick - shownAt < 250) continue
+                        shownAt = tick
                         if (total > 0) {
                             val percent = if (total > 0) ((downloaded * 100) / total).toInt() else 0
                             emit(Progress.Downloading(percent, downloaded / 1_000_000, total / 1_000_000))
@@ -88,6 +97,11 @@ class ModelDownloader(private val context: Context) {
                         }
                     }
                 }
+            }
+            if (total > 0 && downloaded != total) {
+                tempFile.delete()
+                emit(Progress.Error("Завантаження обірвалося. Спробуйте ще раз."))
+                return@flow
             }
             if (file.exists()) file.delete()
             val renamed = tempFile.renameTo(file)
@@ -99,33 +113,15 @@ class ModelDownloader(private val context: Context) {
                 emit(Progress.Error("Не вдалося зберегти файл (rename failed)"))
             }
         } catch (t: Throwable) {
-            val detail = "${t.javaClass.simpleName}: ${t.message ?: "no message"}"
-            Log.e("ModelDownloader", "=== DOWNLOAD FAILED: $detail ===", t)
-            println("DYN_LLM: DOWNLOAD FAILED $detail")
-            emit(Progress.Error(detail))
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            Log.e("ModelDownloader", "=== DOWNLOAD FAILED: ${t.javaClass.simpleName}: ${t.message} ===", t)
+            emit(Progress.Error(when (t) {
+                is javax.net.ssl.SSLException -> "захищене з'єднання не встановлено. Перевірте дату на телефоні або спробуйте іншу мережу"
+                is IOException -> "немає зв'язку"
+                else -> "${t.javaClass.simpleName}: ${t.message}"
+            }))
         }
     }.flowOn(Dispatchers.IO)
-
-    private fun trustAllSslClient(builder: OkHttpClient.Builder): OkHttpClient {
-        try {
-            val trustAllCerts = arrayOf<javax.net.ssl.TrustManager>(
-                object : javax.net.ssl.X509TrustManager {
-                    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-                }
-            )
-            val sslContext = javax.net.ssl.SSLContext.getInstance("SSL")
-            sslContext.init(null, trustAllCerts, SecureRandom())
-            val sslSocketFactory = sslContext.socketFactory
-            return builder.sslSocketFactory(sslSocketFactory, trustAllCerts[0] as javax.net.ssl.X509TrustManager)
-                .hostnameVerifier { _, _ -> true }
-                .build()
-        } catch (e: Exception) {
-            Log.e("ModelDownloader", "trustAllSslClient failed: ${e.message}")
-            return builder.build()
-        }
-    }
 
     fun download(): Flow<Progress> = flow {
         val client = OkHttpClient.Builder()

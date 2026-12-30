@@ -205,6 +205,15 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
     fun parseEvent(t: String) = EventParser.parse(t, java.time.LocalDateTime.now(), vm.contacts.value.map { it.name })
         ?.takeIf { it.reminder || !vm.isCommand(t) }
 
+    // «Знову слухаємо» має справді вмикати мікрофон, а не лише міняти напис. startListening оголошено нижче
+    val resumeMic = remember { arrayOf<() -> Unit>({}) }
+    fun changeState(st: VoiceState) {
+        if (st != VoiceState.LISTENING) { voiceState = st; return }
+        MainScope().launch {   // озвучення повідомляє про кінець зі свого потоку, а розпізнавач живе лише на головному
+            if (shouldListen.value) { voiceState = VoiceState.LISTENING; resumeMic[0]() } else voiceState = VoiceState.IDLE
+        }
+    }
+
     /** Відправляє запит моделі. addUserMessage=false — для повтору останнього запиту. */
     fun sendQuery(text: String, addUserMessage: Boolean = true) {
         // Є додане зображення — питання йде до хмарної моделі із зором
@@ -221,13 +230,13 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 val failed = r.startsWith("Помилка") || r.startsWith("Щоб аналізувати")
                 if (failed) {
                     ChatHistoryManager.addMessage("error", r)
-                    voiceState = VoiceState.LISTENING
+                    changeState(VoiceState.LISTENING)
                 } else {
                     val reply = limitAnswer(r, 700)
                     ChatHistoryManager.addMessage("assistant", reply)
                     voiceState = VoiceState.SPEAKING
                     vm.tts.speakWithCallback(reply) {
-                        MainScope().launch { delay(400); voiceState = VoiceState.LISTENING }
+                        MainScope().launch { delay(400); changeState(VoiceState.LISTENING) }
                     }
                 }
             }
@@ -251,7 +260,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             ChatHistoryManager.addMessage("assistant", reply)
             stopListening()
             voiceState = VoiceState.SPEAKING
-            vm.tts.speakWithCallback(reply) { MainScope().launch { delay(400); voiceState = VoiceState.LISTENING } }
+            vm.tts.speakWithCallback(reply) { MainScope().launch { delay(400); changeState(VoiceState.LISTENING) } }
             return
         }
         offered = event?.takeIf { !it.allDay }
@@ -263,7 +272,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             }
         activeJob = processQuery(
             text, historyStr, vm, scope,
-            { voiceState = it },
+            { changeState(it) },
             { m ->
                 if (m.role == "status") {
                     // «Думаю» — лише поки не відомо, що саме робиться
@@ -281,7 +290,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
 
     fun startListening() {
         if (!shouldListen.value) return
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) return
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { shouldListen.value = false; voiceState = VoiceState.IDLE; return }
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
             setRecognitionListener(object : RecognitionListener {
@@ -298,6 +307,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                 override fun onError(error: Int) {
                     voiceState = VoiceState.IDLE
                     heard = ""; wave.clear()
+                    if (OfflineSpeech.isMissingLanguage(error) || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) shouldListen.value = false
                     if (OfflineSpeech.isMissingLanguage(error)) {
                         Toast.makeText(ctx, OfflineSpeech.HINT, Toast.LENGTH_LONG).show()
                         return
@@ -336,6 +346,14 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         recognizer?.startListening(intent)
     }
 
+    SideEffect { resumeMic[0] = { startListening() } }
+
+    fun muteMic() {
+        shouldListen.value = false
+        stopListening(); heard = ""; wave.clear()
+        if (voiceState == VoiceState.LISTENING) voiceState = VoiceState.IDLE
+    }
+
     /** Зупиняє очікування відповіді та озвучення. Нативна генерація дописується у фоні, але результат відкидається. */
     fun stopGeneration() {
         activeJob?.cancel()
@@ -344,8 +362,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
         // Написане до зупинки лишаємо на екрані
         if (live.isNotBlank()) ChatHistoryManager.addMessage("assistant", live.trim())
         steps.clear(); live = ""
-        voiceState = VoiceState.LISTENING
-        startListening()
+        changeState(VoiceState.LISTENING)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -400,10 +417,13 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
     val busy = voiceState == VoiceState.THINKING || voiceState == VoiceState.SPEAKING || steps.isNotEmpty()
     val empty = visible.isEmpty() && steps.isEmpty() && live.isEmpty()
     val maxBubble = (LocalConfiguration.current.screenWidthDp * 0.82f).dp
-    val glow = animateColorAsState(stateColor(voiceState, c), tween(900), label = "chatGlow")
+    // Між фразами розпізнавач на мить зупиняється й стартує знову — для людини це все ще «слухаю»
+    val micOn = shouldListen.value && (voiceState == VoiceState.LISTENING || voiceState == VoiceState.IDLE)
+    val glow = animateColorAsState(stateColor(if (micOn) VoiceState.LISTENING else voiceState, c), tween(900), label = "chatGlow")
     val typed = remember(query) { if (query.isBlank()) null else parseEvent(query) }
     val card = typed?.takeIf { !it.allDay || it.reminder } ?: offered
     val cardState = remember { EventCardState() }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val send: () -> Unit = {
         if (query.isNotBlank() || pendingImage != null) { val q = query; query = ""; sendQuery(q) }
     }
@@ -420,7 +440,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                         when {
                             steps.isNotEmpty() || voiceState == VoiceState.THINKING -> "Думаю"
                             voiceState == VoiceState.SPEAKING -> "Говорю"
-                            voiceState == VoiceState.LISTENING -> "Слухаю"
+                            micOn -> "Слухаю"
                             else -> "Асистент"
                         }, color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
                     )
@@ -553,7 +573,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                     )
                 }
             }
-            val listening = voiceState == VoiceState.LISTENING && query.isEmpty()
+            val listening = micOn && query.isEmpty()
             var focused by remember { mutableStateOf(false) }
             val lit = animateFloatAsState(if (listening) 1f else if (focused) 0.6f else 0f, tween(500), label = "inputGlow")
             Row(
@@ -569,7 +589,7 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                     if (listening && heard.isEmpty() && !focused) MicWaveBars(wave, Modifier.fillMaxWidth().height(26.dp))
                     BasicTextField(
                         value = query, onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && !focused) muteMic(); focused = it.isFocused },
                         textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp, lineHeight = 20.sp), cursorBrush = SolidColor(c.accent), maxLines = 4,
                         visualTransformation = rememberEventHighlight(typed?.spans.orEmpty()),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
@@ -583,7 +603,6 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                     )
                 }
                 val stop = busy && query.isBlank()
-                val micOn = voiceState == VoiceState.LISTENING
                 RoundAction(
                     icon = when { stop -> Icons.Default.Stop; query.isNotBlank() || pendingImage != null -> Icons.Default.ArrowUpward; else -> MicIcon },
                     label = when { stop -> "Зупинити"; query.isNotBlank() || pendingImage != null -> "Надіслати"; micOn -> "Вимкнути мікрофон"; else -> "Увімкнути мікрофон" },
@@ -592,8 +611,8 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
                     when {
                         stop -> stopGeneration()
                         query.isNotBlank() || pendingImage != null -> send()
-                        micOn -> { shouldListen.value = false; stopListening(); heard = ""; wave.clear(); voiceState = VoiceState.IDLE }
-                        else -> { shouldListen.value = true; startListening() }
+                        micOn -> muteMic()
+                        else -> { focus.clearFocus(); shouldListen.value = true; startListening() }
                     }
                 }
             }
@@ -608,12 +627,12 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             mood = when {
                 steps.isNotEmpty() || voiceState == VoiceState.THINKING -> BuddyMood.THINK
                 voiceState == VoiceState.SPEAKING -> BuddyMood.SPEAK
-                voiceState == VoiceState.LISTENING -> BuddyMood.LISTEN
+                micOn -> BuddyMood.LISTEN
                 visible.lastOrNull()?.role == "error" -> BuddyMood.ERROR
                 else -> BuddyMood.IDLE
             },
             size = BIG_BUDDY, micLevel = { wave.level() },
-            onTap = { if (busy) stopGeneration() else { shouldListen.value = true; startListening() } },
+            onTap = { if (busy) stopGeneration() else { focus.clearFocus(); shouldListen.value = true; startListening() } },
             modifier = Modifier.align(Alignment.TopStart).graphicsLayer {
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                 val sc = 1f + (small - 1f) * f

@@ -63,6 +63,27 @@ private fun StatBar(label: String, value: String, frac: Float, color: Color, mod
     }
 }
 
+/** Плитка з точковими цифрами: відсоток великим, точне значення дрібно, шкала з рисок. */
+@Composable
+private fun DotStat(label: String, value: String, frac: Float, color: Color, modifier: Modifier = Modifier) {
+    val c = AppTheme.colors
+    val f = com.dynamicai.launcher.ui.animatedFraction(frac)
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(c.textPrimary.copy(alpha = 0.05f)).padding(10.dp)) {
+        Text(label, color = c.textSecondary, fontSize = 11.sp, maxLines = 1)
+        com.dynamicai.launcher.ui.DotText(
+            if (value == "—") "--" else "${(frac * 100).toInt().coerceIn(0, 100)}%", 3.4.dp, c.textPrimary, Modifier.padding(vertical = 7.dp)
+        )
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(7.dp)) {
+            val n = 24; val w = this.size.width / n
+            for (i in 0 until n) drawLine(
+                if (i < f * n) color else c.textPrimary.copy(alpha = 0.14f),
+                androidx.compose.ui.geometry.Offset((i + 0.5f) * w, 0f), androidx.compose.ui.geometry.Offset((i + 0.5f) * w, this.size.height), w * 0.42f
+            )
+        }
+        Text(value, color = c.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
 /** Віджет «Ресурси системи»: тап — докладне вікно (що їсть пам'ять, ЦП, місце, екранний час). */
 @Composable
 fun SystemWidget(size: String, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
@@ -100,12 +121,14 @@ fun SystemWidget(size: String, onLongPress: () -> Unit, modifier: Modifier = Mod
                 "${snap.batteryPct}% · ${"%.1f".format(snap.batteryTempC)}°C",
                 snap.batteryPct / 100f, invert = true
             )
+            val dots = com.dynamicai.launcher.ui.LocalDotDigits.current
             val bars = if (size == "small") listOf(ram, cpu) else listOf(ram, cpu, disk, bat)
             bars.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { b ->
                         val c = if (b.invert) levelColor(1f - b.frac) else levelColor(b.frac)
-                        StatBar(b.label, b.value, b.frac, c, Modifier.weight(1f))
+                        if (dots) DotStat(b.label, b.value, b.frac, c, Modifier.weight(1f))
+                        else StatBar(b.label, b.value, b.frac, c, Modifier.weight(1f))
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }

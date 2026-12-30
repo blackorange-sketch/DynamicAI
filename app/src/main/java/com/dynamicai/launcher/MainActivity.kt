@@ -2,6 +2,7 @@ package com.dynamicai.launcher
 
 import com.dynamicai.launcher.ui.MainBackground
 import com.dynamicai.launcher.ui.theme.DynamicAITheme
+import com.dynamicai.launcher.ui.ThemeReveal
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
@@ -143,7 +144,8 @@ class MainActivity : ComponentActivity() {
             val hasCustomBg = settings.backgroundImageUri.isNotBlank()
             val dynamicBg = if (hasCustomBg) Color(0xFF000000) else Color.Transparent
             // Єдина тема: наші кольори + Material-схема, побудована з них
-            DynamicAITheme(themeId = settings.appTheme, backgroundOverride = dynamicBg, accentOverride = settings.accentColor) {
+            ThemeReveal(settings.appTheme, settings.accentColor) { themeId, accent ->
+            DynamicAITheme(themeId = themeId, backgroundOverride = dynamicBg, accentOverride = accent) {
                 Surface(color = dynamicBg, modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         MainBackground(settings)
@@ -152,6 +154,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -43,6 +43,8 @@ fun NotesScreen(
     var notes by remember { mutableStateOf<List<Note>>(emptyList()) }
     var showEditor by remember { mutableStateOf(false) }
     var editText by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Note?>(null) }
+    var showVoice by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { notes = storage.get() }
 
@@ -60,8 +62,12 @@ fun NotesScreen(
                 Icon(Icons.Default.ArrowBack, "Назад", tint = AppTheme.colors.textPrimary)
             }
             Text("Нотатки", color = AppTheme.colors.textPrimary, fontSize = 22.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = { showVoice = true }) {
+                Icon(Icons.Default.Mic, "Голосова нотатка", tint = AppTheme.colors.accent)
+            }
             IconButton(onClick = {
                 editText = ""
+                editing = null
                 showEditor = true
             }) {
                 Icon(Icons.Default.Add, "Нова нотатка", tint = AppTheme.colors.accent)
@@ -86,8 +92,10 @@ fun NotesScreen(
                         note = note,
                         onToggle = { storage.toggle(note.id); notes = storage.get() },
                         onDelete = { storage.remove(note.id); notes = storage.get() },
+                        onToggleItem = { i -> storage.toggleItem(note.id, i); notes = storage.get() },
                         onEdit = {
                             editText = note.text
+                            editing = note
                             showEditor = true
                         }
                     )
@@ -95,6 +103,8 @@ fun NotesScreen(
             }
         }
     }
+
+    if (showVoice) VoiceNoteDialog(onDismiss = { showVoice = false }) { text, items -> storage.add(text, items); notes = storage.get() }
 
     if (showEditor) {
         AnimatedAlertDialog(
@@ -123,7 +133,8 @@ fun NotesScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (editText.isNotBlank()) {
-                        storage.add(editText)
+                        // Редагування змінює ту саму нотатку, а не створює копію
+                        editing?.let { storage.update(it.copy(text = editText.trim())) } ?: storage.add(editText)
                         notes = storage.get()
                     }
                     showEditor = false
@@ -142,6 +153,7 @@ private fun NoteRow(
     note: Note,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
+    onToggleItem: (Int) -> Unit,
     onEdit: () -> Unit
 ) {
     val dateFmt = remember { SimpleDateFormat("d MMM HH:mm", Locale("uk", "UA")) }
@@ -177,6 +189,7 @@ private fun NoteRow(
                 fontSize = 14.sp,
                 textDecoration = if (note.done) TextDecoration.LineThrough else TextDecoration.None
             )
+            note.items.forEachIndexed { i, it -> CheckLine(it.text, it.done) { onToggleItem(i) } }
             Text(
                 dateFmt.format(Date(note.createdAt)),
                 color = AppTheme.colors.textPrimary.copy(alpha = 0.35f),

@@ -17,8 +17,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -76,13 +74,7 @@ internal fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null
     ) {
         RowTexts(title, subtitle, Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked, onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = AppTheme.colors.textPrimary,
-                checkedTrackColor = AppTheme.colors.accent
-            )
-        )
+        GlowSwitch(checked)
     }
 }
 

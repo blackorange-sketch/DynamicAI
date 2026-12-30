@@ -72,6 +72,8 @@ data class LauncherSettings(
     val animSpeedPercent: Int = 100,          // швидкість анімацій: 0 = вимкнено, 100 = звичайна
     val accentColor: Int = 0,                 // свій акцентний колір (ARGB), 0 = колір теми
     val uniformIcons: Boolean = false,         // один розмір іконок у списку, доку та сітці
+    val clockStyle: String = "classic",         // "classic" | "flip" | "strip" | "dots"
+    val dotDigits: Boolean = false,             // точкові цифри у віджеті ресурсів
     val liveAurora: Boolean = false,           // жива аврора на фоні головного екрана
     val oneHandMode: Boolean = false,          // вміст головного екрана зсунуто вниз
     val iconShape: String = "original",        // "original" | "circle" | "squircle" | "square"
@@ -171,6 +173,8 @@ class SettingsStorage(context: Context) {
             accentColor = prefs.getInt("accentColor", 0),
             uniformIcons = prefs.getBoolean("uniformIcons", false),
             liveAurora = prefs.getBoolean("liveAurora", false),
+            clockStyle = prefs.getString("clockStyle", "classic") ?: "classic",
+            dotDigits = prefs.getBoolean("dotDigits", false),
             oneHandMode = prefs.getBoolean("oneHandMode", false),
             iconShape = prefs.getString("iconShape", "original") ?: "original",
             gestureDoubleTap = prefs.getString("gestureDoubleTap", "none") ?: "none",
@@ -268,6 +272,8 @@ class SettingsStorage(context: Context) {
             .putInt("accentColor", s.accentColor)
             .putBoolean("uniformIcons", s.uniformIcons)
             .putBoolean("liveAurora", s.liveAurora)
+            .putString("clockStyle", s.clockStyle)
+            .putBoolean("dotDigits", s.dotDigits)
             .putBoolean("oneHandMode", s.oneHandMode)
             .putString("iconShape", s.iconShape)
             .putString("gestureDoubleTap", s.gestureDoubleTap)

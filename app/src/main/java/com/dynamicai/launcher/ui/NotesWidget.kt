@@ -10,7 +10,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dynamicai.launcher.note.Note
+import com.dynamicai.launcher.note.NoteItem
 
 @Composable
 fun NotesWidget(
@@ -37,10 +40,13 @@ fun NotesWidget(
     onDelete: (String) -> Unit,
     onAdd: (String) -> Unit,
     onOpenAll: () -> Unit,
+    onToggleItem: (String, Int) -> Unit = { _, _ -> },
+    onAddVoice: (String, List<NoteItem>) -> Unit = { _, _ -> },
     expanded: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
     var newText by remember { mutableStateOf("") }
     val maxVisible = if (expanded) 20 else 4
     val visible = notes.take(maxVisible)
@@ -70,6 +76,17 @@ fun NotesWidget(
                 fontSize = 12.sp
             )
             Spacer(Modifier.width(12.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(AppTheme.colors.textPrimary.copy(alpha = 0.2f))
+                    .pointerInput(Unit) { detectTapGestures { showVoice = true } }
+                    .padding(8.dp)
+            ) {
+                Icon(Icons.Default.Mic, "Голосова нотатка", tint = AppTheme.colors.textPrimary, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -112,6 +129,10 @@ fun NotesWidget(
                         onToggle = { onToggle(note.id) },
                         onDelete = { onDelete(note.id) }
                     )
+                    // Справи голосової нотатки: невиконані — під нею
+                    if (!note.done && note.items.isNotEmpty()) Column(Modifier.padding(start = 28.dp)) {
+                        note.items.forEachIndexed { i, it -> CheckLine(it.text, it.done, maxLines = 1) { onToggleItem(note.id, i) } }
+                    }
                 }
             }
 
@@ -148,6 +169,8 @@ fun NotesWidget(
             )
         }
     }
+
+    if (showVoice) VoiceNoteDialog(onDismiss = { showVoice = false }, onSave = onAddVoice)
 
     if (showAddDialog) {
         AnimatedAlertDialog(

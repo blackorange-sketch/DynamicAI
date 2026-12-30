@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,17 +143,10 @@ fun WallpaperScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Без звуку", color = AppTheme.colors.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = muted,
-                        onCheckedChange = { m ->
-                            muted = m
-                            VideoWallpaperService.setMuted(ctx, m)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = AppTheme.colors.textPrimary,
-                            checkedTrackColor = AppTheme.colors.accent
-                        )
-                    )
+                    GlowSwitch(muted, Modifier.toggleable(value = muted, role = androidx.compose.ui.semantics.Role.Switch) { m ->
+                        muted = m
+                        VideoWallpaperService.setMuted(ctx, m)
+                    })
                 }
                 GlassActionRow("Активувати як live wallpaper") { activateLiveWallpaper() }
                 GlassActionRow("Прибрати відео") {

@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.data.WeatherState
 import com.dynamicai.launcher.note.Note
+import com.dynamicai.launcher.note.NoteItem
 import com.dynamicai.launcher.note.NotesStorage
 import com.dynamicai.launcher.ui.HomeWidget
 import com.dynamicai.launcher.ui.NotesWidget
@@ -24,6 +25,8 @@ object WidgetRegistry {
 
     val available = listOf(
         WidgetType("weather_clock", "Погода та годинник", "🌤️"),
+        WidgetType("calendar", "Календар", "📅"),
+        WidgetType("timer", "Таймер і фокус", "⏱️"),
         WidgetType("notes", "Нотатки", "📝"),
         WidgetType("music", "Музичний плеєр", "🎵"),
         WidgetType("macro_tiles", "Макроси (плитки)", "⚡"),
@@ -34,7 +37,6 @@ object WidgetRegistry {
         WidgetType("tgchats", "Чати Telegram", "✈️"),
         WidgetType("quick_actions", "Швидкі дії", "🔧"),
         WidgetType("news", "Новини (Google News)", "📰")
-        // майбутні: "calendar", "battery", "quick_actions"
     )
 
     fun labelFor(type: String): String =
@@ -57,6 +59,8 @@ fun RenderPlacedWidget(
     onNotesDelete: (String) -> Unit,
     onNotesAdd: (String) -> Unit,
     onOpenAllNotes: () -> Unit,
+    onNotesToggleItem: (String, Int) -> Unit = { _, _ -> },
+    onNotesAddVoice: (String, List<NoteItem>) -> Unit = { _, _ -> },
     onWidgetLongPress: () -> Unit = {},
     onOpenMacros: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
@@ -86,10 +90,14 @@ fun RenderPlacedWidget(
                 onDelete = onNotesDelete,
                 onAdd = onNotesAdd,
                 onOpenAll = onOpenAllNotes,
+                onToggleItem = onNotesToggleItem,
+                onAddVoice = onNotesAddVoice,
                 expanded = widget.size == "full",
                 modifier = sizeModifier
             )
         }
+        "calendar" -> CalendarWidget(widget.size, onWidgetLongPress, sizeModifier)
+        "timer" -> TimerWidget(onWidgetLongPress, sizeModifier)
         "music" -> {
             MusicWidget(size = widget.size, modifier = sizeModifier)
         }

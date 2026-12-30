@@ -50,7 +50,6 @@ fun HomeWidget(
         }
     }
 
-    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val dateFmt = remember {
         DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale("uk", "UA"))
     }
@@ -73,11 +72,8 @@ fun HomeWidget(
     ) {
         // Ліва колонка: годинник + дата
         Column(modifier = Modifier.weight(1f)) {
-            RollingText(
-                text = now.format(timeFmt),
-                color = AppTheme.colors.textPrimary,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Light,
+            ClockFace(
+                now.hour, now.minute,
                 modifier = Modifier.pointerInput(Unit) {
                     detectTapGestures {
                         try {

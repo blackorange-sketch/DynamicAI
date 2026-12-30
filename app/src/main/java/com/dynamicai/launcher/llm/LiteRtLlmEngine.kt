@@ -181,6 +181,7 @@ class LiteRtLlmEngine(private val context: Context) : LlmEngine {
         val e = engine ?: return@withContext null
         val t0 = System.currentTimeMillis()
         var firstTokenAt = 0L
+        val fullText = StringBuilder()
         try {
             // Створюємо SamplerConfig з низькою температурою
             val samplerConfig = com.google.ai.edge.litertlm.SamplerConfig(
@@ -194,65 +195,39 @@ class LiteRtLlmEngine(private val context: Context) : LlmEngine {
             )
             
             e.createConversation(conversationConfig).use { conversation ->
-                // Спробувати знайти метод sendMessageAsync через reflection
-                val asyncMethod = conversation.javaClass.methods.firstOrNull {
-                    it.name == "sendMessageAsync" && it.parameterTypes.size == 2
-                }
-
-                if (asyncMethod != null) {
-                    // LiteRT-LM підтримує стрімінг
-                    val fullText = StringBuilder()
-                    // Ліміт довжини: ≈2 символи на токен. Після перевищення зупиняємо розмову (якщо API це дозволяє)
-                    val maxChars = currentSettings.maxResponseTokens.coerceIn(32, 4096) * 2
-                    var stopped = false
-                    val callback = { text: String ->
-                        if (!stopped) {
-                            if (firstTokenAt == 0L) firstTokenAt = System.currentTimeMillis()
-                            fullText.append(text)
-                            onToken(text)
-                            if (fullText.length >= maxChars) {
-                                stopped = true
-                                cancelConversation(conversation)
-                            }
-                        }
-                        Unit
+                // Раніше метод шукали через рефлексію й передавали лямбду замість MessageCallback: виклик завжди падав,
+                // і відповідь приходила лише цілком. Тепер — справжній потік шматків тексту.
+                // Ліміт довжини: ≈2 символи на токен; після перевищення зупиняємо генерацію
+                val maxChars = currentSettings.maxResponseTokens.coerceIn(32, 4096) * 2
+                var stopped = false
+                try {
+                    conversation.sendMessageStream(prompt).collect { message ->
+                        // Роздуми моделі приходять окремим каналом (message.channels) — у відповідь вони не йдуть
+                        val piece = message.contents.contents.filterIsInstance<com.google.ai.edge.litertlm.Content.Text>().joinToString("") { it.text }
+                        if (stopped || piece.isEmpty()) return@collect
+                        if (firstTokenAt == 0L) firstTokenAt = System.currentTimeMillis()
+                        fullText.append(piece)
+                        onToken(piece)
+                        if (fullText.length >= maxChars) { stopped = true; conversation.cancelProcess() }
                     }
-                    asyncMethod.invoke(conversation, prompt, callback)
-                    val now = System.currentTimeMillis()
-                    Log.e(TAG, "⏱ stream: firstToken=${if (firstTokenAt > 0) firstTokenAt - t0 else -1}ms total=${now - t0}ms chars=${fullText.length}")
-                    // Qwen3.5 / LFM3 можуть повернути блок роздумів — у відповідь він не йде
-                    return@withContext MnnLlmEngine.stripThinking(fullText.toString())
-                } else {
-                    // Fallback: без стрімінгу
-                    val message = conversation.sendMessage(prompt)
-                    val result = extractText(message) ?: message?.toString() ?: ""
-                    if (result.isNotBlank()) onToken(result)
-                    Log.e(TAG, "⏱ sendMessage (no stream): total=${System.currentTimeMillis() - t0}ms chars=${result.length}")
-                    return@withContext MnnLlmEngine.stripThinking(result)
+                } catch (t: Throwable) {
+                    // Зупинка за лімітом завершує потік винятком — текст уже є. «Стоп» від людини пробрасуємо далі
+                    if (!stopped && t is kotlinx.coroutines.CancellationException) { try { conversation.cancelProcess() } catch (_: Throwable) {} ; throw t }
+                    if (!stopped) throw t
                 }
+                val now = System.currentTimeMillis()
+                Log.e(TAG, "⏱ stream: firstToken=${if (firstTokenAt > 0) firstTokenAt - t0 else -1}ms total=${now - t0}ms chars=${fullText.length}")
+                return@withContext MnnLlmEngine.stripThinking(fullText.toString())
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             Log.e(TAG, "streamComplete failed: ${t.message}", t)
             lastError = "stream exception: ${t.message}"
+            // Частину вже показано й озвучено — не питаємо модель удруге
+            if (fullText.isNotEmpty()) return@withContext MnnLlmEngine.stripThinking(fullText.toString())
             // Fallback на звичайний complete
             return@withContext complete(prompt)
         }
-    }
-
-    /** Намагається перервати генерацію через рефлексію (назва методу залежить від версії LiteRT-LM). */
-    private fun cancelConversation(conversation: Any) {
-        for (name in listOf("cancelProcess", "cancel", "stop", "interrupt")) {
-            try {
-                conversation.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }?.let {
-                    it.invoke(conversation)
-                    Log.e(TAG, "✂️ Генерацію перервано через $name()")
-                    return
-                }
-            } catch (t: Throwable) {
-                Log.e(TAG, "cancel via $name failed: ${t.message}")
-            }
-        }
-        Log.e(TAG, "✂️ Метод скасування не знайдено — відповідь буде лише обрізана")
     }
 
     override suspend fun complete(prompt: String): String? = withContext(Dispatchers.IO) {

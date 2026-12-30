@@ -33,7 +33,7 @@ endif()
 
 FetchContent_Declare(
     llama
-    URL https://github.com/ggml-org/llama.cpp/archive/refs/tags/v1.0.0-b12359-b1b770d.tar.gz
+    URL https://github.com/ggml-org/llama.cpp/archive/refs/tags/v1.2.0.tar.gz
 )
 FetchContent_MakeAvailable(llama)
 

@@ -15,6 +15,7 @@ import com.dynamicai.launcher.AppListViewModel
 import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.macro.MacroStorage
 import com.dynamicai.launcher.ui.theme.AppTheme
+import com.dynamicai.launcher.ui.theme.PhoneTheme
 import kotlinx.coroutines.launch
 
 private val ICON_SIZES = listOf(28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80)
@@ -32,6 +33,21 @@ internal fun ColumnScope.LookPage(vm: AppListViewModel, settings: LauncherSettin
         }
     }
 
+    val phone = PhoneTheme.look
+    SettingsGroup("Тема телефона") {
+        ToggleRow(
+            "Вигляд із Nubia Themes", settings.phoneTheme,
+            phone?.theme?.name?.takeIf { it.isNotBlank() }?.let { "Зараз: $it" } ?: "Кольори, форма, док, годинник"
+        ) { onChange(settings.copy(phoneTheme = it)) }
+        if (phone == null) NoteText("Теми ще немає. Натисніть «Застосувати» в Nubia Themes, і лаунчер підхопить її сам.")
+        else if (settings.phoneTheme) {
+            if (phone.clock != null) ToggleRow("Годинник теми", settings.phoneThemeClock) { onChange(settings.copy(phoneThemeClock = it)) }
+            if (phone.hasWallpaper && settings.backgroundImageUri.isNotBlank()) {
+                ToggleRow("Шпалери теми", settings.phoneThemeWallpaper, "Замість вашого фото") { onChange(settings.copy(phoneThemeWallpaper = it)) }
+            }
+        }
+    }
+
     SettingsGroup("Тема") {
         ChoiceRow(
             "Кольори",
@@ -39,9 +55,13 @@ internal fun ColumnScope.LookPage(vm: AppListViewModel, settings: LauncherSettin
             settings.appTheme
         ) { onChange(settings.copy(appTheme = it)) }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text("Акцент (A — колір теми)", color = AppTheme.colors.textPrimary, fontSize = 15.sp)
-            Spacer(Modifier.height(10.dp))
-            AccentPicker(settings.accentColor) { onChange(settings.copy(accentColor = it)) }
+            if ((PhoneTheme.active?.theme?.accent ?: 0) != 0) {
+                Text("Акцент зараз задає тема телефона", color = AppTheme.colors.textSecondary, fontSize = 13.sp)
+            } else {
+                Text("Акцент (A — колір теми)", color = AppTheme.colors.textPrimary, fontSize = 15.sp)
+                Spacer(Modifier.height(10.dp))
+                AccentPicker(settings.accentColor) { onChange(settings.copy(accentColor = it)) }
+            }
         }
     }
 

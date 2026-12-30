@@ -40,6 +40,13 @@ fun HomeWidget(
 ) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    // Годинник із теми телефона, якщо вона його має
+    val look = com.dynamicai.launcher.ui.theme.PhoneTheme.active
+    var clockFailed by remember(look) { mutableStateOf(false) }
+    if (look?.clock != null && LocalThemeClock.current && !clockFailed) {
+        ThemeClock(look, weather, showWeather, onSettingsLongPress, onFail = { clockFailed = true }, modifier = modifier)
+        return
+    }
     var now by remember { mutableStateOf(LocalDateTime.now()) }
 
     // Показуємо лише ГГ:ХХ — оновлюємось раз на хвилину (раніше щосекунди, навіть у фоні)

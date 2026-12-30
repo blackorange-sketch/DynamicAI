@@ -1,5 +1,7 @@
 package com.dynamicai.launcher.ui
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.nativeCanvas
 import com.dynamicai.launcher.ui.theme.AppTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,6 +79,7 @@ fun Dock(
 ) {
     val style = LocalGridStyle.current
     val dockShape = RoundedCornerShape(style.dockCornerDp.dp)
+    val dockPicture = com.dynamicai.launcher.ui.theme.PhoneTheme.active?.dock   // тло дока з теми телефона
 
     // Лінза (за мотивами Lens): ведеш пальцем по доку — іконки під ним пружно збільшуються,
     // відпускаєш — відкривається та, що під пальцем. Звичайний тап працює як раніше.
@@ -142,24 +145,34 @@ fun Dock(
                 }
             }
             .padding(horizontal = 8.dp, vertical = 4.dp)
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        AppTheme.colors.glassBackground.copy(alpha = AppTheme.colors.glassBackground.alpha * style.dockOpacity),
-                        AppTheme.colors.glassBackgroundAlt.copy(alpha = AppTheme.colors.glassBackgroundAlt.alpha * style.dockOpacity)
+            .then(
+                if (dockPicture != null) Modifier
+                    .clip(dockShape)
+                    .drawBehind {
+                        dockPicture.setBounds(0, 0, size.width.toInt(), size.height.toInt())
+                        dockPicture.alpha = (style.dockOpacity * 255).toInt().coerceIn(0, 255)
+                        dockPicture.draw(drawContext.canvas.nativeCanvas)
+                    }
+                else Modifier
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                AppTheme.colors.glassBackground.copy(alpha = AppTheme.colors.glassBackground.alpha * style.dockOpacity),
+                                AppTheme.colors.glassBackgroundAlt.copy(alpha = AppTheme.colors.glassBackgroundAlt.alpha * style.dockOpacity)
+                            )
+                        ),
+                        shape = dockShape
                     )
-                ),
-                shape = dockShape
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        AppTheme.colors.textSecondary,
-                        AppTheme.colors.glassBorder.copy(alpha = 0.5f)
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                AppTheme.colors.textSecondary,
+                                AppTheme.colors.glassBorder.copy(alpha = 0.5f)
+                            )
+                        ),
+                        shape = dockShape
                     )
-                ),
-                shape = dockShape
             )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(style.dockGapDp.dp, Alignment.CenterHorizontally),

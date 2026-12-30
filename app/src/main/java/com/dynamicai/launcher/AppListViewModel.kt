@@ -1,5 +1,6 @@
 package com.dynamicai.launcher
 
+import kotlinx.coroutines.flow.drop
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -648,6 +649,13 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
     private var iconThemeJob: Job? = null
     private var iconThemeCheckedAt = 0L
 
+    // Нова тема з Nubia Themes: значки телефон уже віддає нові, лишається їх перемалювати
+    init {
+        viewModelScope.launch {
+            com.dynamicai.launcher.ui.theme.PhoneTheme.version.drop(1).collect { checkIconTheme(1_500L) }
+        }
+    }
+
     /** Перевіряє зразки іконок і, якщо тема їх змінила, перемальовує всі. */
     private fun checkIconTheme(delayMs: Long = 0L) {
         if (iconThemeJob?.isActive == true && delayMs == 0L) return
@@ -812,6 +820,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
         if (old == newSettings) return
         settingsStorage.save(newSettings)
         _settings.value = newSettings
+        com.dynamicai.launcher.ui.theme.PhoneTheme.onSettings(newSettings)
         if (old.ttsSpeed != newSettings.ttsSpeed || old.ttsPitch != newSettings.ttsPitch) tts.reloadSettings()
     }
 

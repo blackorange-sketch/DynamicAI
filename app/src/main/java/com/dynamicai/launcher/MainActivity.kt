@@ -2,6 +2,7 @@ package com.dynamicai.launcher
 
 import com.dynamicai.launcher.ui.MainBackground
 import com.dynamicai.launcher.ui.theme.DynamicAITheme
+import com.dynamicai.launcher.ui.theme.shownBackground
 import com.dynamicai.launcher.ui.ThemeReveal
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         try { FloatingDockService.hide(this) } catch (_: Exception) {}
         try { vm.refreshIfStale() } catch (_: Throwable) {}
+        com.dynamicai.launcher.ui.theme.PhoneTheme.refresh()
     }
 
     override fun onPause() {
@@ -141,7 +143,7 @@ class MainActivity : ComponentActivity() {
             val settings by vm.settings.collectAsStateWithLifecycle()
             // Динамічна прозорість: якщо є кастомне фото — непрозорий фон (щоб системні шпалери не просвічували),
             // якщо немає — прозорий (системні шпалери видно, як раніше)
-            val hasCustomBg = settings.backgroundImageUri.isNotBlank()
+            val hasCustomBg = settings.shownBackground.isNotBlank()
             val dynamicBg = if (hasCustomBg) Color(0xFF000000) else Color.Transparent
             // Єдина тема: наші кольори + Material-схема, побудована з них
             ThemeReveal(settings.appTheme, settings.accentColor) { themeId, accent ->

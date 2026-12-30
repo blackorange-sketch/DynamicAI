@@ -58,6 +58,7 @@ private val ENTRIES: List<Entry> = listOf(
     Entry("Ранковий брифінг", "assistant", "ранок будильник пробудження"),
     Entry("Швидкі команди, режим агента", "assistant", "агент команди llm"),
     Entry("Хмарна модель: ключі Gemini і Groq", "models", "хмара api ключ gemini groq"),
+    Entry("Тема телефона (Nubia Themes)", "look", "теми nubia themes годинник шпалери значки миттєво застосувати"),
     Entry("Тема й колір", "look", "темна світла amoled океан material you акцент"),
     Entry("Фото на фоні, розмиття", "look", "фон шпалери затемнення"),
     Entry("Відеошпалери", "look", "шпалери відео"),

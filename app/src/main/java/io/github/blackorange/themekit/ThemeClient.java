@@ -39,7 +39,40 @@ public final class ThemeClient {
         // "folder", "folder_open", "dock", "dot_on", "dot_off", "search"; to stretch them properly use drawable()
         public File picture(String n) { return file("home_" + n + ".png"); }
         public File clockScript() { return file("clock"); }
-        public Typeface font() { File f = file("font"); try { return f == null ? null : new Typeface.Builder(f).build(); } catch (RuntimeException e) { return null; } }
+
+        // the font in its regular weight; null: the theme has none. For other weights: font(int)
+        public Typeface font() { return font(400); }
+        private Typeface family;
+        // Several weights may lie in one file, the lightest first, so each face is asked for its own
+        public Typeface font(int weight) {
+            File f = file("font");
+            if (f == null) return null;
+            try {
+                if (family == null) {
+                    int n = faces(f);
+                    android.graphics.fonts.FontFamily.Builder b = null;
+                    java.util.Set<Integer> had = new java.util.HashSet<>();
+                    for (int i = 0; i < n; i++) {
+                        android.graphics.fonts.Font.Builder q = new android.graphics.fonts.Font.Builder(f).setTtcIndex(i);
+                        if (n == 4) q.setWeight(new int[]{300, 400, 500, 700}[i]); // the way Nubia Themes packs them
+                        android.graphics.fonts.Font x = q.build();
+                        if (!had.add(x.getStyle().getWeight() * 2 + x.getStyle().getSlant())) continue;
+                        if (b == null) b = new android.graphics.fonts.FontFamily.Builder(x); else b.addFont(x);
+                    }
+                    if (b == null) return null;
+                    family = new Typeface.CustomFallbackBuilder(b.build()).setSystemFallback("sans-serif").build();
+                }
+                return Typeface.create(family, Math.max(1, Math.min(1000, weight)), false);
+            } catch (java.io.IOException | RuntimeException e) { return null; }
+        }
+
+        private static int faces(File f) throws java.io.IOException {
+            try (java.io.DataInputStream i = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+                if (i.readInt() != 0x74746366) return 1; // "ttcf"
+                i.readInt();
+                return Math.max(1, Math.min(16, i.readInt()));
+            }
+        }
 
         // a drawable that stretches the way the theme meant; null: the theme has no such picture
         public android.graphics.drawable.Drawable drawable(Context c, String n) {
@@ -67,6 +100,11 @@ public final class ThemeClient {
     // Asks for the present theme; not on the main thread. null: none is applied, or the stock one is back
     public Theme load() {
         String s;
+        // Without this, "not installed" and "no theme" would look the same, and removing or updating Nubia Themes would take the look away
+        android.content.ContentProviderClient there = null;
+        try { there = c.getContentResolver().acquireUnstableContentProviderClient(URI); } catch (RuntimeException ignored) {}
+        if (there == null) return saved();
+        there.close();
         try (InputStream in = c.getContentResolver().openInputStream(Uri.withAppendedPath(URI, "theme.json"))) { s = in == null ? null : new String(all(in), "UTF-8"); }
         catch (java.io.FileNotFoundException e) { clear(dir()); return null; }  // Nubia Themes answers: there is no theme
         catch (Exception e) { return saved(); }                                  // it is not there or cannot answer now

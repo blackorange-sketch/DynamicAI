@@ -1,6 +1,7 @@
 package com.dynamicai.launcher.ui.theme
 
 import android.content.Context
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +16,12 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.dynamicai.launcher.data.LauncherSettings
@@ -108,7 +114,7 @@ object PhoneTheme {
         fun pic(n: String): Drawable? = try { t.drawable(app, n) } catch (_: Throwable) { null }
         return Look(
             theme = t,
-            font = try { t.font()?.let { FontFamily(it) } } catch (_: Throwable) { null },
+            font = try { fontOf(t) } catch (_: Throwable) { null },
             iconShape = PathShape.parse(t.iconShape),
             dock = pic("dock"),
             dotOn = pic("dot_on"),
@@ -166,6 +172,22 @@ private fun contrast(a: Color, b: Color): Float {
     val x = a.luminance() + 0.05f
     val y = b.luminance() + 0.05f
     return if (x > y) x / y else y / x
+}
+
+// FontFamily(typeface) ігнорує fontWeight, і весь текст стає однієї товщини, тому кожна вага — окремий шрифт
+private class ThemeFace(override val weight: FontWeight, val face: Typeface) :
+    AndroidFont(FontLoadingStrategy.Blocking, ThemeFaceLoader, FontVariation.Settings()) {
+    override val style: FontStyle = FontStyle.Normal
+}
+
+private object ThemeFaceLoader : AndroidFont.TypefaceLoader {
+    override fun loadBlocking(context: Context, font: AndroidFont): Typeface? = (font as? ThemeFace)?.face
+    override suspend fun awaitLoad(context: Context, font: AndroidFont): Typeface? = loadBlocking(context, font)
+}
+
+private fun fontOf(t: ThemeClient.Theme): FontFamily? {
+    val l = listOf(300, 400, 500, 600, 700).mapNotNull { w -> t.font(w)?.let { ThemeFace(FontWeight(w), it) } }
+    return if (l.isEmpty()) null else FontFamily(l)
 }
 
 /** Форма значків теми: SVG path на полі 100×100. */

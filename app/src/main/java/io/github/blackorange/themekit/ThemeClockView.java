@@ -20,6 +20,7 @@ public final class ThemeClockView extends View {
     private List<Map<String, Object>> weather = new ArrayList<>();
     private long last, changed;
     private int sw, sh;
+    private float left;      // in a low place the clock is drawn smaller, in the middle
     private boolean on;
     private final Runnable tick = this::tick;
 
@@ -69,7 +70,9 @@ public final class ThemeClockView extends View {
         boolean first = sw == 0;
         if (sw != getWidth() || sh != getHeight()) {
             sw = getWidth(); sh = getHeight();
-            script.size(sw, sh);
+            int w = Math.min(sw, Math.round(sh / .46f));
+            left = (sw - w) / 2f;
+            script.size(w, sh);
             android.util.DisplayMetrics d = getResources().getDisplayMetrics();
             script.whole = Math.max(d.widthPixels, d.heightPixels) / script.k;
         }
@@ -93,5 +96,5 @@ public final class ThemeClockView extends View {
     @Override protected void onSizeChanged(int w, int h, int a, int b) { super.onSizeChanged(w, h, a, b); ready(); }
     @Override public void onVisibilityAggregated(boolean v) { super.onVisibilityAggregated(v); on = v; if (v) { if (script != null && sw > 0) { now(); script.event("resume"); } last = 0; again(0); } else removeCallbacks(tick); }
     @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); on = false; removeCallbacks(tick); }
-    @Override protected void onDraw(Canvas c) { if (script != null && sw > 0) script.draw(c); }
+    @Override protected void onDraw(Canvas c) { if (script == null || sw == 0) return; int k = c.save(); c.translate(left, 0); script.draw(c); c.restoreToCount(k); }
 }

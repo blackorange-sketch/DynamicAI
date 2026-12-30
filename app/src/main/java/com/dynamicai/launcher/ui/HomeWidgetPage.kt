@@ -156,6 +156,8 @@ fun HomeWidgetPage(
                         onNotesDelete = { id -> notesStorage.remove(id); notesList = notesStorage.get() },
                         onNotesAdd = { text -> notesStorage.add(text); notesList = notesStorage.get() },
                         onOpenAllNotes = onOpenNotes,
+                        onNotesToggleItem = { id, i -> notesStorage.toggleItem(id, i); notesList = notesStorage.get() },
+                        onNotesAddVoice = { text, items -> notesStorage.add(text, items); notesList = notesStorage.get() },
                         onWidgetLongPress = { widgetSettingsFor = widget },
                         onOpenMacros = onOpenMacros,
                         onOpenVoice = {

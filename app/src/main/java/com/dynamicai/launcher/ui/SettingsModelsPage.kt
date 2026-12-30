@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -149,14 +148,14 @@ private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: 
                 .heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (loading != null) {
+                SpoolProgress(loading.percent, Modifier.size(64.dp, 52.dp))
+                Spacer(Modifier.width(12.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(cleanName(m), color = c.textPrimary, fontSize = 15.sp, lineHeight = 20.sp)
                 when {
                     loading != null -> {
-                        LinearProgressIndicator(
-                            progress = { loading.percent / 100f }, color = c.accent,
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, end = 10.dp).height(4.dp)
-                        )
                         Text(
                             if (loading.totalMb > 0) "${loading.percent}% · ${loading.downloadedMb} з ${loading.totalMb} МБ" else "${loading.downloadedMb} МБ",
                             color = c.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)

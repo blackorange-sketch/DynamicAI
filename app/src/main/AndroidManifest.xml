@@ -177,6 +177,10 @@
             </intent-filter>
         </activity>
         <receiver
+            android:name=".timer.TimerReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".alarm.ReminderReceiver"
             android:exported="false" />
 

@@ -138,6 +138,10 @@ internal fun ColumnScope.HomePage(
     if (showHidden) HiddenAppsDialog(vm) { showHidden = false }
 
     SettingsGroup("Що показувати") {
+        ChoiceRow("Годинник", listOf("classic" to "Звичайний", "flip" to "Табло", "strip" to "Стрічка", "dots" to "Точки"), settings.clockStyle) {
+            onChange(settings.copy(clockStyle = it))
+        }
+        ToggleRow("Точкові цифри в ресурсах", settings.dotDigits, "Для віджета «Ресурси системи»") { onChange(settings.copy(dotDigits = it)) }
         ToggleRow("Рядок пошуку", settings.showSearchBar) { onChange(settings.copy(showSearchBar = it)) }
         ToggleRow("Кнопка недавніх", settings.showRecentButton) { onChange(settings.copy(showRecentButton = it)) }
         ToggleRow("Підказки", settings.proactiveHints, "Події, батарея та інше вчасно") { onChange(settings.copy(proactiveHints = it)) }

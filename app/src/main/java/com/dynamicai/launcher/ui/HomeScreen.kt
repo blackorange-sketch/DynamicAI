@@ -438,6 +438,13 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         if (granted) vm.loadContacts() else permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
     }
 
+    // «Обід з Марою в п'ятницю о 13» → подія. Звичайні команди («будильник на 7:00») лишаються командами
+    val eventCard = remember { EventCardState() }
+    val parsedEvent = remember(query) {
+        com.dynamicai.launcher.suggestion.EventParser.parse(query, java.time.LocalDateTime.now(), vm.contacts.value.map { it.name })
+            ?.takeIf { it.reminder || !vm.isCommand(query) }
+    }
+
     fun closeSearch() {
         try { focusManager.clearFocus() } catch (_: Throwable) {}
         query = ""
@@ -996,7 +1003,10 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                     query = query,
                     onQueryChange = { query = it },
                     onFocusChange = { focused -> if (focused) searchMode = true },
-                    onSearch = {
+                    highlight = parsedEvent?.spans.orEmpty(),
+                    onSearch = onSearch@{
+                        // Розпізнано подію з точним часом — «Пошук» на клавіатурі додає саме її
+                        if (parsedEvent != null && !parsedEvent.allDay) eventCard.submit?.let { it(); return@onSearch }
                         val top = suggestions.firstOrNull()
                         // Enter запускає найкращий збіг (крім контактів — щоб випадково не телефонувати, та «спитати/веб»)
                         val strong = top != null && top.score >= 75 && top !is Suggestion.Contact &&
@@ -1019,6 +1029,8 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                     modifier = Modifier.padding(vertical = 2.dp)
                 )
             }
+
+            if (parsedEvent != null) SmartEventCard(parsedEvent, eventCard, onDone = { closeSearch() })
 
             // Відповідь показує лише ResponseOverlay (картка, зникає сама); постійний синій текст прибрано
 

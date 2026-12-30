@@ -988,17 +988,7 @@ private fun TimerRingRow(item: LiveItem, now: Long, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.matchParentSize()) {
-                val st = 5.dp.toPx()
-                val inset = st / 2f
-                val arc = androidx.compose.ui.geometry.Size(size.width - st, size.height - st)
-                drawArc(Color.White.copy(alpha = 0.10f), 0f, 360f, false, Offset(inset, inset), arc,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                drawArc(
-                    Brush.sweepGradient(listOf(c1, c2, c1)), -90f, 360f * shown.coerceIn(0f, 1f), false, Offset(inset, inset), arc,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(st, cap = StrokeCap.Round)
-                )
-            }
+            com.dynamicai.launcher.ui.LumenRing({ shown }, androidx.compose.ui.graphics.lerp(c1, Color.White, 0.35f), c2, Color.White.copy(alpha = 0.16f), stroke = 4.dp, modifier = Modifier.matchParentSize())
             Text(if (timer) "⏳" else "⏱", fontSize = 18.sp)
         }
         Spacer(Modifier.width(12.dp))

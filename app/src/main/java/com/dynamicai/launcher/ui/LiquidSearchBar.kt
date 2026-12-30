@@ -40,6 +40,7 @@ fun LiquidSearchBar(
     onClose: () -> Unit,
     onFocusChange: (Boolean) -> Unit = {},
     focusRequester: FocusRequester? = null,
+    highlight: List<com.dynamicai.launcher.suggestion.EventSpan> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -56,6 +57,7 @@ fun LiquidSearchBar(
                 textStyle = TextStyle(color = AppTheme.colors.textPrimary, fontSize = 16.sp),
                 cursorBrush = SolidColor(AppTheme.colors.textPrimary),
                 singleLine = true,
+                visualTransformation = rememberEventHighlight(highlight),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, platformImeOptions = PlatformImeOptions("flagNoExtractUi")),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                 modifier = Modifier

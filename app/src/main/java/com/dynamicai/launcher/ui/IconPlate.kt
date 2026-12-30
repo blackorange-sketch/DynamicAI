@@ -23,6 +23,8 @@ fun IconLayoutProvider(settings: LauncherSettings, content: @Composable () -> Un
         LocalIconShape provides settings.iconShape,
         LocalGridStyle provides settings.toGridStyle(),
         LocalAnimSpeed provides settings.animSpeedPercent,
+        LocalClockStyle provides settings.clockStyle,
+        LocalDotDigits provides settings.dotDigits,
         content = content
     )
 }

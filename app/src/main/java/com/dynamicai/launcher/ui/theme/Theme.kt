@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -266,7 +267,8 @@ fun DynamicAITheme(
     content: @Composable () -> Unit
 ) {
     val base = resolveAppColors(themeId)
-    val colors = if (accentOverride == 0) base else {
+    val phone = PhoneTheme.active
+    val own = if (accentOverride == 0) base else {
         val a = Color(accentOverride)
         base.copy(
             accent = a,
@@ -274,6 +276,7 @@ fun DynamicAITheme(
             accentDark = androidx.compose.ui.graphics.lerp(a, Color.Black, 0.3f)
         )
     }
+    val colors = remember(own, phone) { if (phone == null) own else own.withPhoneTheme(phone.theme) }
     val scheme = remember(colors, backgroundOverride) { colors.toMaterialScheme(backgroundOverride) }
     CompositionLocalProvider(
         LocalAppColors provides colors,
@@ -281,7 +284,11 @@ fun DynamicAITheme(
     ) {
         MaterialTheme(colorScheme = scheme) {
             // MaterialTheme не змінює LocalContentColor — задаємо ще раз усередині
-            CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
+            val text = LocalTextStyle.current
+            CompositionLocalProvider(
+                LocalContentColor provides colors.textPrimary,
+                LocalTextStyle provides if (phone?.font == null) text else text.copy(fontFamily = phone.font)
+            ) {
                 content()
             }
         }

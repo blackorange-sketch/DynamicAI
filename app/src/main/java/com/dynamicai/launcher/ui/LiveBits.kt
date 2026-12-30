@@ -1,5 +1,6 @@
 package com.dynamicai.launcher.ui
 
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -68,6 +69,33 @@ fun RollingText(
 @Composable
 fun PageDots(pagerState: PagerState, pageCount: Int, modifier: Modifier = Modifier) {
     val color = AppTheme.colors.textPrimary
+    val look = com.dynamicai.launcher.ui.theme.PhoneTheme.active
+    val on = look?.dotOn
+    val off = look?.dotOff
+    if (on != null && off != null) {
+        // Крапки з теми телефона: плавно перетікають одна в одну
+        Box(modifier, contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.width((pageCount * 16).dp).height(10.dp)) {
+                val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                val cell = 16.dp.toPx()
+                for (p in 0 until pageCount) {
+                    val sel = (1f - kotlin.math.abs(pos - p)).coerceIn(0f, 1f)
+                    for ((d, a) in listOf(off to 1f - sel, on to sel)) {
+                        if (a <= 0.01f) continue
+                        val k = minOf(size.height / d.intrinsicHeight.coerceAtLeast(1), cell / d.intrinsicWidth.coerceAtLeast(1))
+                        val w = d.intrinsicWidth * k / 2f
+                        val h = d.intrinsicHeight * k / 2f
+                        val cx = cell * (p + 0.5f)
+                        val cy = size.height / 2f
+                        d.setBounds((cx - w).toInt(), (cy - h).toInt(), (cx + w).toInt(), (cy + h).toInt())
+                        d.alpha = (a * 255).toInt()
+                        d.draw(drawContext.canvas.nativeCanvas)
+                    }
+                }
+            }
+        }
+        return
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.width((pageCount * 12 + 14).dp).height(6.dp)) {
             val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction

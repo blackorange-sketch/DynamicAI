@@ -74,6 +74,9 @@ data class LauncherSettings(
     val uniformIcons: Boolean = false,         // один розмір іконок у списку, доку та сітці
     val clockStyle: String = "classic",         // "classic" | "flip" | "strip" | "dots"
     val dotDigits: Boolean = false,             // точкові цифри у віджеті ресурсів
+    val phoneTheme: Boolean = true,            // вигляд із теми, застосованої в Nubia Themes
+    val phoneThemeClock: Boolean = true,       // годинник теми замість нашого
+    val phoneThemeWallpaper: Boolean = true,   // шпалери теми замість власного фото
     val liveAurora: Boolean = false,           // жива аврора на фоні головного екрана
     val oneHandMode: Boolean = false,          // вміст головного екрана зсунуто вниз
     val iconShape: String = "original",        // "original" | "circle" | "squircle" | "square"
@@ -172,6 +175,9 @@ class SettingsStorage(context: Context) {
             animSpeedPercent = prefs.getInt("animSpeedPercent", 100),
             accentColor = prefs.getInt("accentColor", 0),
             uniformIcons = prefs.getBoolean("uniformIcons", false),
+            phoneTheme = prefs.getBoolean("phoneTheme", true),
+            phoneThemeClock = prefs.getBoolean("phoneThemeClock", true),
+            phoneThemeWallpaper = prefs.getBoolean("phoneThemeWallpaper", true),
             liveAurora = prefs.getBoolean("liveAurora", false),
             clockStyle = prefs.getString("clockStyle", "classic") ?: "classic",
             dotDigits = prefs.getBoolean("dotDigits", false),
@@ -271,6 +277,9 @@ class SettingsStorage(context: Context) {
             .putInt("animSpeedPercent", s.animSpeedPercent)
             .putInt("accentColor", s.accentColor)
             .putBoolean("uniformIcons", s.uniformIcons)
+            .putBoolean("phoneTheme", s.phoneTheme)
+            .putBoolean("phoneThemeClock", s.phoneThemeClock)
+            .putBoolean("phoneThemeWallpaper", s.phoneThemeWallpaper)
             .putBoolean("liveAurora", s.liveAurora)
             .putString("clockStyle", s.clockStyle)
             .putBoolean("dotDigits", s.dotDigits)

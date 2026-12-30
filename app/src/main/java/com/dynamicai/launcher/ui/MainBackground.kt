@@ -1,5 +1,6 @@
 package com.dynamicai.launcher.ui
 
+import com.dynamicai.launcher.ui.theme.shownBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -24,21 +25,22 @@ import androidx.compose.ui.graphics.Color
 fun MainBackground(settings: LauncherSettings) {
     val ctx = LocalContext.current
 
+    val photo = settings.shownBackground
     val blur = settings.wallpaperBlurRadius
     val dm = ctx.resources.displayMetrics
     // Стан не скидається при зміні розмиття — нове зображення просто замінює старе (без чорного кадру)
-    var customBg by remember(settings.backgroundImageUri) {
+    var customBg by remember(photo) {
         mutableStateOf<ImageBitmap?>(null)
     }
-    LaunchedEffect(settings.backgroundImageUri, blur) {
+    LaunchedEffect(photo, blur) {
         // Повзунок розмиття: перераховуємо, коли користувач зупинився
         if (customBg != null) kotlinx.coroutines.delay(150)
         customBg = when {
-            settings.backgroundImageUri.isBlank() -> null
+            photo.isBlank() -> null
             // Розмите фото готується один раз (CPU, мала роздільність) — без розмиття відеочипом на кожен кадр
-            blur > 0 -> CustomBackgroundLoader.loadBlurred(settings.backgroundImageUri, blur, dm.widthPixels, dm.density)
-                ?: CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, 1080)
-            else -> CustomBackgroundLoader.loadFromFile(settings.backgroundImageUri, 1080)
+            blur > 0 -> CustomBackgroundLoader.loadBlurred(photo, blur, dm.widthPixels, dm.density)
+                ?: CustomBackgroundLoader.loadFromFile(photo, 1080)
+            else -> CustomBackgroundLoader.loadFromFile(photo, 1080)
         }
     }
 

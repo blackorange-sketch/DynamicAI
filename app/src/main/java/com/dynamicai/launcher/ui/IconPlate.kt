@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.dynamicai.launcher.ui.theme.AppTheme
+import com.dynamicai.launcher.ui.theme.PhoneTheme
 
 /** Передає форму іконок і єдиний GridStyle усьому дереву. */
 @Composable
@@ -25,6 +26,7 @@ fun IconLayoutProvider(settings: LauncherSettings, content: @Composable () -> Un
         LocalAnimSpeed provides settings.animSpeedPercent,
         LocalClockStyle provides settings.clockStyle,
         LocalDotDigits provides settings.dotDigits,
+        LocalThemeClock provides settings.phoneThemeClock,
         content = content
     )
 }
@@ -42,12 +44,14 @@ fun IconPlate(
     content: @Composable BoxScope.() -> Unit
 ) {
     val pad = LocalGridStyle.current.platePadDp
-    val radius = ((iconSizeDp + pad) / 2).dp
+    // Форма значків теми телефона: інакше кругла підкладка зрізала б кути її значків
+    val themed = if (LocalIconShape.current == "original") PhoneTheme.active?.iconShape else null
+    val plate = themed ?: RoundedCornerShape(((iconSizeDp + pad) / 2).dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size((iconSizeDp + pad).dp)
-            .clip(RoundedCornerShape(radius))
+            .clip(plate)
             .background(
                 Brush.verticalGradient(
                     listOf(
@@ -64,7 +68,7 @@ fun IconPlate(
                         AppTheme.colors.textPrimary.copy(alpha = 0.05f)
                     )
                 ),
-                shape = RoundedCornerShape(radius)
+                shape = plate
             )
             .then(innerModifier),
         content = content

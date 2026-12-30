@@ -16,9 +16,12 @@ import com.dynamicai.launcher.ui.theme.AppTheme
 val WidgetShape = RoundedCornerShape(24.dp)
 
 fun Modifier.widgetCard(): Modifier = composed {
+    // Кут картки з теми телефона, якщо вона його задає
+    val corner = com.dynamicai.launcher.ui.theme.PhoneTheme.active?.theme?.cardCorner ?: 0f
+    val shape = if (corner > 0f) androidx.compose.foundation.shape.RoundedCornerShape(corner.coerceIn(4f, 36f).dp) else WidgetShape
     this
-        .clip(WidgetShape)
+        .clip(shape)
         .background(Brush.verticalGradient(listOf(AppTheme.colors.glassBackground, AppTheme.colors.glassBackgroundAlt)))
         .touchGlow()
-        .border(0.5.dp, AppTheme.colors.glassBorder, WidgetShape)
+        .border(0.5.dp, AppTheme.colors.glassBorder, shape)
 }

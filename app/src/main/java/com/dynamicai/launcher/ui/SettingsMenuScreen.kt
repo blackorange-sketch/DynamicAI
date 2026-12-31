@@ -38,6 +38,7 @@ internal object SettingsNav {
         "home" -> "Головний екран"
         "home:dock" -> "Плаваючий док"
         "tools" -> "Інструменти"
+        "tools:battery" -> "Батарея"
         "tools:defaults" -> "Застосунки за замовчуванням"
         "tools:vacuum" -> "Робот-пилосос"
         "tools:car" -> "Авто"
@@ -76,6 +77,7 @@ private val ENTRIES: List<Entry> = listOf(
     Entry("Плаваючий док", "home:dock", "оверлей риска край"),
     Entry("Макроси", "tools", "автоматизація"),
     Entry("Нотатки", "tools", "записки"),
+    Entry("Батарея", "tools:battery", "зарядка швидкість струм розхід витрати програм ємність battery"),
     Entry("Браузер, музика, пошта, карти", "tools:defaults", "за замовчуванням телефон sms камера"),
     Entry("Підказки пошуку, OperaFast", "tools", "закладки історія інтернет"),
     Entry("Робот-пилосос", "tools:vacuum", "xiaomi dreame roborock токен"),
@@ -154,7 +156,7 @@ fun SettingsMenuScreen(
                 LinkRow("Головний екран", "Док, папки, погода, жести", Icons.Default.Home, c.success) { onCategorySelected("home") }
             }
             SettingsGroup {
-                LinkRow("Інструменти", "Макроси, нотатки, застосунки, авто", Icons.Default.Build, c.warning) { onCategorySelected("tools") }
+                LinkRow("Інструменти", "Макроси, нотатки, батарея, авто", Icons.Default.Build, c.warning) { onCategorySelected("tools") }
                 LinkRow("Дозволи", "Що надано і чого бракує", Icons.Default.Lock, c.accentDark) { onCategorySelected("permissions") }
                 LinkRow("Система", "Резервна копія, журнал, перевірка", Icons.Default.Settings, c.textSecondary) { onCategorySelected("system") }
             }

@@ -65,6 +65,7 @@ fun SettingsScreen(
                 "home" -> HomePage(vm, settings, onChange, floatingDockActive, actions)
                 "home:dock" -> FloatingDockPage(settings, onChange, floatingDockActive, overlayPermissionGranted, actions)
                 "tools" -> ToolsPage(settings, onChange, actions)
+                "tools:battery" -> BatteryPage()
                 "tools:defaults" -> DefaultAppsPage(settings, onChange)
                 "tools:vacuum" -> VacuumPage(settings, onChange)
                 "tools:car" -> CarPage(settings, onChange)

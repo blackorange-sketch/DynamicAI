@@ -27,6 +27,7 @@ object WidgetRegistry {
         WidgetType("weather_clock", "Погода та годинник", "🌤️"),
         WidgetType("calendar", "Календар", "📅"),
         WidgetType("timer", "Таймер і фокус", "⏱️"),
+        WidgetType("battery", "Батарея", "🔋"),
         WidgetType("notes", "Нотатки", "📝"),
         WidgetType("music", "Музичний плеєр", "🎵"),
         WidgetType("macro_tiles", "Макроси (плитки)", "⚡"),
@@ -97,6 +98,7 @@ fun RenderPlacedWidget(
             )
         }
         "calendar" -> CalendarWidget(widget.size, onWidgetLongPress, sizeModifier)
+        "battery" -> BatteryWidget(onWidgetLongPress, sizeModifier)
         "timer" -> TimerWidget(onWidgetLongPress, sizeModifier)
         "music" -> {
             MusicWidget(size = widget.size, modifier = sizeModifier)

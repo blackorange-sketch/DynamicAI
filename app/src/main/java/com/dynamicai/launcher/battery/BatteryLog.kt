@@ -1,6 +1,10 @@
 package com.dynamicai.launcher.battery
 
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
@@ -12,6 +16,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.Process
+import com.dynamicai.launcher.MainActivity
 import com.dynamicai.launcher.battery.BatteryMath.Sample
 import com.dynamicai.launcher.macro.TriggerPermissions
 import com.dynamicai.launcher.system.ShizukuManager
@@ -27,6 +32,10 @@ import kotlin.math.abs
  * які вона й так розсилає, поки телефон не спить. Програми й підсумки рахуються, коли відкрито сторінку.
  */
 object BatteryLog {
+    private const val LIMIT_ID = 7801
+    private const val HEAT_ID = 7802
+    /** 45 °C, у десятих градуса. */
+    private const val HOT = 450
     private const val KEEP = 7 * 24 * 3600_000L
     private lateinit var app: Context
     private var samples: ArrayList<Sample>? = null
@@ -53,6 +62,7 @@ object BatteryLog {
 
     private fun onEvent(i: Intent) {
         val s = (if (i.action == Intent.ACTION_BATTERY_CHANGED) read(i) else read()) ?: return
+        try { alerts(s) } catch (_: Throwable) {}
         val p = last
         val due = p == null || i.action != Intent.ACTION_BATTERY_CHANGED || s.pct != p.pct || s.plugged != p.plugged ||
             s.t - p.t >= (if (s.plugged) 20_000L else if (s.screen) 60_000L else 300_000L)
@@ -65,6 +75,39 @@ object BatteryLog {
             if (file.length() > 900_000L) trim()
         }
         version.value++
+    }
+
+    // ── Сповіщення ──
+    /** Відсоток, на якому нагадати зняти із зарядки; 0 — не нагадувати. */
+    var limit: Int
+        get() = prefs.getInt("limit", 80)
+        set(v) { prefs.edit().putInt("limit", v).putBoolean("limit_told", false).apply() }
+    var heatAlert: Boolean
+        get() = prefs.getBoolean("heat", true)
+        set(v) { prefs.edit().putBoolean("heat", v).putBoolean("heat_told", false).apply() }
+
+    /** Кожне сповіщення приходить один раз: наступне — після нового заряджання або коли батарея охолоне. */
+    private fun alerts(s: Sample) {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val told = prefs.getBoolean("limit_told", false)
+        if (!s.plugged) { if (told) { prefs.edit().putBoolean("limit_told", false).apply(); nm.cancel(LIMIT_ID) } }
+        else if (limit > 0 && s.pct >= limit && !told) {
+            prefs.edit().putBoolean("limit_told", true).apply()
+            notify(nm, LIMIT_ID, if (s.pct >= 100) "Батарея заряджена" else "Заряд ${s.pct}%", if (limit < 100) "Можна знімати із зарядки: так батарея довше проживе." else "Можна знімати із зарядки.")
+        }
+        val hot = prefs.getBoolean("heat_told", false)
+        if (s.temp < 420) { if (hot) { prefs.edit().putBoolean("heat_told", false).apply(); nm.cancel(HEAT_ID) } }
+        else if (heatAlert && s.temp >= HOT && !hot) {
+            prefs.edit().putBoolean("heat_told", true).apply()
+            notify(nm, HEAT_ID, "Батарея гаряча: ${s.temp / 10} °C", if (s.plugged) "Зніміть чохол або від'єднайте зарядку, поки охолоне." else "Дайте телефону відпочити: закрийте гру або навігацію.")
+        }
+    }
+
+    private fun notify(nm: NotificationManager, id: Int, title: String, text: String) {
+        if (nm.getNotificationChannel("battery") == null) nm.createNotificationChannel(NotificationChannel("battery", "Батарея", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(app, id, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(id, Notification.Builder(app, "battery").setSmallIcon(android.R.drawable.ic_lock_idle_charging).setContentTitle(title).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
     }
 
     private fun trim() {
@@ -156,6 +199,6 @@ object BatteryLog {
         if (!SystemStats.shizukuReady(app)) return@withContext null
         val out = ShizukuManager(app).execShell("dumpsys batterystats 2>/dev/null | sed -n '/Estimated power use/,/^\$/p' | head -n 400")
         BatteryMath.parseStats(out).filter { it.second >= 0.5 }.take(25)
-            .map { (uid, mah, bg) -> SystemUse(app.packageManager.getPackagesForUid(uid)?.firstOrNull(), uid, mah, bg) }.ifEmpty { null }
+            .map { (uid, mah, bg) -> SystemUse(if (uid == 1000) "android" else app.packageManager.getPackagesForUid(uid)?.firstOrNull(), uid, mah, bg) }.ifEmpty { null }
     }
 }

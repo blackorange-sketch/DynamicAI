@@ -1,6 +1,11 @@
 package com.dynamicai.launcher.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.graphics.drawable.toBitmap
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
@@ -173,6 +178,16 @@ internal fun ColumnScope.BatteryPage() {
         }
     }
 
+    // ── Сповіщення ──
+    SettingsGroup("Сповіщення") {
+        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        fun allow() { if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        var limit by remember { mutableIntStateOf(BatteryLog.limit) }
+        var heat by remember { mutableStateOf(BatteryLog.heatAlert) }
+        ChoiceRow("Нагадати зняти із зарядки", listOf(0 to "Ні", 80 to "80%", 85 to "85%", 90 to "90%", 100 to "100%"), limit) { limit = it; BatteryLog.limit = it; if (it > 0) allow() }
+        ToggleRow("Попередити про перегрів", heat, "Коли батарея нагріється до 45 °C") { heat = it; BatteryLog.heatAlert = it; if (it) allow() }
+    }
+
     // ── Стан ──
     SettingsGroup("Стан батареї") {
         val cycles by produceState<Int?>(null) { value = try { BatteryLog.cycles() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { null } }
@@ -203,9 +218,15 @@ private fun Fact(title: String, value: String, sub: String?) {
 @Composable
 private fun AppLine(r: Row3, total: Double, top: Double) {
     val c = AppTheme.colors
-    val icon = remember(r.pkg) { r.pkg?.let { p -> AppRepository.shared.value.firstOrNull { it.packageName == p }?.bitmap?.asImageBitmap() } }
+    val ctx = LocalContext.current
+    val ready = remember(r.pkg) { r.pkg?.let { p -> AppRepository.shared.value.firstOrNull { it.packageName == p }?.bitmap?.asImageBitmap() } }
+    // Системних служб немає в меню програм — їхній значок беремо в системи
+    val icon by produceState(ready, r.pkg) {
+        value = ready ?: r.pkg?.let { p -> withContext(Dispatchers.IO) { try { ctx.packageManager.getApplicationIcon(p).toBitmap(96, 96).asImageBitmap() } catch (_: Throwable) { null } } }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) Image(icon, null, Modifier.size(32.dp)) else Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(c.textPrimary.copy(alpha = 0.08f)))
+        val pic = icon
+        if (pic != null) Image(pic, null, Modifier.size(32.dp)) else Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(c.textPrimary.copy(alpha = 0.08f)))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row {

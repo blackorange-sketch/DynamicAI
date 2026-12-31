@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -246,6 +247,14 @@ private fun dynamicAppColors(ctx: Context, dark: Boolean): AppColors {
     )
 }
 
+private fun Typography.withFont(f: androidx.compose.ui.text.font.FontFamily) = Typography(
+    displayLarge.copy(fontFamily = f), displayMedium.copy(fontFamily = f), displaySmall.copy(fontFamily = f),
+    headlineLarge.copy(fontFamily = f), headlineMedium.copy(fontFamily = f), headlineSmall.copy(fontFamily = f),
+    titleLarge.copy(fontFamily = f), titleMedium.copy(fontFamily = f), titleSmall.copy(fontFamily = f),
+    bodyLarge.copy(fontFamily = f), bodyMedium.copy(fontFamily = f), bodySmall.copy(fontFamily = f),
+    labelLarge.copy(fontFamily = f), labelMedium.copy(fontFamily = f), labelSmall.copy(fontFamily = f)
+)
+
 @Composable
 private fun resolveAppColors(themeId: String): AppColors {
     if (themeId != "glass_dynamic" || Build.VERSION.SDK_INT < 31) return appColorsFor(themeId)
@@ -282,7 +291,9 @@ fun DynamicAITheme(
         LocalAppColors provides colors,
         LocalContentColor provides colors.textPrimary
     ) {
-        MaterialTheme(colorScheme = scheme) {
+        // Діалоги й кнопки беруть шрифт із типографіки, а не з LocalTextStyle
+        val type = remember(phone) { phone?.font?.let { Typography().withFont(it) } } ?: MaterialTheme.typography
+        MaterialTheme(colorScheme = scheme, typography = type) {
             // MaterialTheme не змінює LocalContentColor — задаємо ще раз усередині
             val text = LocalTextStyle.current
             CompositionLocalProvider(

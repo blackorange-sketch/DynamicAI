@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dynamicai.launcher.llm.CatalogRules
 import com.dynamicai.launcher.llm.LlmModel
 import com.dynamicai.launcher.llm.ModelCatalog
 import com.dynamicai.launcher.ui.theme.AppTheme
@@ -67,6 +68,9 @@ internal fun ModelInfoDialog(m: LlmModel, title: String, downloaded: Boolean, bu
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Badge(formatModelSize(m.sizeBytes), c.textSecondary)
+                    CatalogRules.quant(m.fileName).let { q ->
+                        if (q.isNotEmpty() && m.engine != "mnn") Badge(q + if (q.endsWith("Q4_0")) " · швидша" else if (q == "Q4_K_M") " · точніша" else "", c.textSecondary)
+                    }
                     if (m.created.isNotEmpty()) Badge(shortDate(m.created) + " " + m.created.take(4), c.textSecondary)
                     if (m.downloads > 0) Badge("%,d завантажень".format(UK, m.downloads), c.textSecondary)
                     card?.let { k ->
@@ -89,7 +93,7 @@ internal fun ModelInfoDialog(m: LlmModel, title: String, downloaded: Boolean, bu
                     k == null -> Text("Завантажую опис…", color = c.textMuted, fontSize = 14.sp)
                     else -> {
                         val text = translated ?: k.text
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Link(if (translating) "Перекладаю…" else if (translated != null) "Показати оригінал" else "Перекласти українською") {
                                 if (!translating) { if (translated != null) translated = null else translate(k.text) }
                             }

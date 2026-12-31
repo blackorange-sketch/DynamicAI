@@ -1,5 +1,7 @@
 package com.dynamicai.launcher
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import com.dynamicai.launcher.ui.AnimatedAlertDialog
 import android.content.Context
 import com.dynamicai.launcher.ui.theme.AppTheme
@@ -491,47 +493,75 @@ fun VoiceChatScreen(vm: AppListViewModel, onClose: () -> Unit, initialQuery: Str
             }
 
 
-            // Автопрокрутка: до нового повідомлення плавно, за текстом, що пишеться, — одразу
-            val tail = visible.size + (if (steps.isNotEmpty() || live.isNotEmpty()) 1 else 0)
-            LaunchedEffect(tail) { if (tail > 0) listState.animateScrollToItem(tail - 1) }
-            LaunchedEffect(live.length / 24) { if (live.isNotEmpty() && !listState.isScrollInProgress) listState.scrollToItem(tail - 1, 100_000) }
+            // Нове питання піднімається вгору екрана, а відповідь росте під ним, тож її видно з першого рядка.
+            // Останнє питання з відповіддю — один елемент списку заввишки щонайменше з екран, інакше йому не було б куди піднятися
+            val turnStart = visible.indexOfLast { it.role == "user" }
+            val lastItem = if (turnStart >= 0) turnStart else visible.size - 1 + (if (steps.isNotEmpty() || live.isNotEmpty()) 1 else 0)
+            var follow by remember { mutableStateOf(false) }      // натиснули «вниз» — ідемо за текстом, що пишеться
+            var opened by remember { mutableStateOf(false) }
+            LaunchedEffect(lastItem, visible.getOrNull(turnStart)) {
+                follow = false
+                if (lastItem >= 0) { if (opened) listState.animateScrollToItem(lastItem) else listState.scrollToItem(lastItem) }
+                opened = true
+            }
+            LaunchedEffect(live.length / 24, visible.size) { if (follow && !listState.isScrollInProgress && lastItem >= 0) listState.scrollToItem(lastItem, 1_000_000) }
+            val dragged by listState.interactionSource.collectIsDraggedAsState()
+            LaunchedEffect(dragged) { if (dragged) follow = false }
 
             if (empty) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height((this@BoxWithConstraints.maxHeight * 0.10f) + BIG_BUDDY + 20.dp - headerH / 2))
                     ChatWelcome(greeting, onIdea = { idea -> if (idea.endsWith(' ')) query = idea else sendQuery(idea) })
                 }
-            } else LazyColumn(state = listState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AppDims.spaceS)) {
-                items(visible) { msg ->
+            } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val screen = maxHeight
+                val entry: @Composable (ChatMessage) -> Unit = { msg ->
                     if (msg.role == "topic") {
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).height(1.dp).background(AppTheme.colors.glassBorder))
                             Text("  нова тема  ", color = AppTheme.colors.textSecondary, fontSize = 11.sp)
                             Box(Modifier.weight(1f).height(1.dp).background(AppTheme.colors.glassBorder))
                         }
-                        return@items
-                    }
-                    // Нове повідомлення проявляється, а сусідні плавно зсуваються
-                    Box(
-                        Modifier.fillMaxWidth().animateItem(
-                            fadeInSpec = androidx.compose.animation.core.tween(260),
-                            placementSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
-                            fadeOutSpec = androidx.compose.animation.core.tween(120)
-                        )
-                    ) {
-                        MessageBubble(msg, maxBubble) { action ->
-                            when (action) {
-                                "restart" -> vm.restartLlmEngine()
-                                "retry" -> messages.lastOrNull { it.role == "user" }?.let { last ->
-                                    ChatHistoryManager.history.removeAll { it.role == "error" }
-                                    sendQuery(last.content, addUserMessage = false)
-                                }
+                    } else MessageBubble(msg, maxBubble) { action ->
+                        when (action) {
+                            "restart" -> vm.restartLlmEngine()
+                            "retry" -> messages.lastOrNull { it.role == "user" }?.let { last ->
+                                ChatHistoryManager.history.removeAll { it.role == "error" }
+                                sendQuery(last.content, addUserMessage = false)
                             }
                         }
                     }
                 }
-                if (steps.isNotEmpty() && live.isEmpty()) item(key = "steps") { AnswerSteps(steps) }
-                if (live.isNotEmpty()) item(key = "live") { LiveBubble(live) }
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(AppDims.spaceS)) {
+                    items(if (turnStart >= 0) visible.take(turnStart) else visible) { msg -> Box(Modifier.fillMaxWidth()) { entry(msg) } }
+                    if (turnStart >= 0) item(key = "turn$turnStart") {
+                        Column(Modifier.fillMaxWidth().heightIn(min = screen), verticalArrangement = Arrangement.spacedBy(AppDims.spaceS)) {
+                            visible.drop(turnStart).forEachIndexed { i, msg ->
+                                key(i) {
+                                    // Відповідь щойно була на екрані, поки писалась, тож проявляється лише наполовину
+                                    val shown = remember { Animatable(if (i == 0) 0f else 0.5f) }
+                                    LaunchedEffect(Unit) { shown.animateTo(1f, tween(260)) }
+                                    Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown.value }) { entry(msg) }
+                                }
+                            }
+                            if (live.isNotEmpty()) LiveBubble(live) else if (steps.isNotEmpty()) AnswerSteps(steps)
+                        }
+                    } else {
+                        if (steps.isNotEmpty() && live.isEmpty()) item(key = "steps") { AnswerSteps(steps) }
+                        if (live.isNotEmpty()) item(key = "live") { LiveBubble(live) }
+                    }
+                }
+                val more by remember { derivedStateOf { listState.canScrollForward && !listState.isScrollInProgress } }
+                androidx.compose.animation.AnimatedVisibility(
+                    more && !follow, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                    enter = androidx.compose.animation.fadeIn(tween(180)), exit = androidx.compose.animation.fadeOut(tween(120))
+                ) {
+                    Box(
+                        Modifier.size(38.dp).clip(CircleShape).background(c.surface).border(1.dp, c.glassBorder, CircleShape)
+                            .clickable { follow = true; scope.launch { listState.animateScrollToItem(lastItem.coerceAtLeast(0), 1_000_000) } },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Default.KeyboardArrowDown, "До кінця розмови", tint = c.textPrimary, modifier = Modifier.size(22.dp)) }
+                }
             }
 
             Spacer(Modifier.height(AppDims.spaceS))

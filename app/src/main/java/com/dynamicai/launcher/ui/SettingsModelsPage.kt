@@ -32,6 +32,7 @@ import com.dynamicai.launcher.Edition
 import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.llm.CloudLlm
 import com.dynamicai.launcher.llm.LlmModel
+import com.dynamicai.launcher.llm.CatalogRules
 import com.dynamicai.launcher.llm.ModelCatalog
 import com.dynamicai.launcher.llm.ModelDownloader
 import com.dynamicai.launcher.llm.ModelRepository
@@ -41,7 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private fun engineLabel(m: LlmModel) = when (m.engine) { "mnn" -> "MNN"; "gguf" -> "llama.cpp"; else -> "LiteRT" }
-private fun cleanName(m: LlmModel) = m.name.removePrefix("MNN ")
+private fun cleanName(m: LlmModel) = CatalogRules.withoutQuant(m.name.removePrefix("MNN "))
 
 /** Один рядок для підзаголовка в меню налаштувань. */
 internal fun modelSummary(settings: LauncherSettings, currentId: String, downloaded: Set<String>): String {
@@ -168,7 +169,7 @@ private fun ModelList(vm: AppListViewModel, models: List<LlmModel>, downloaded: 
                     }
                     error != null -> Text("Не завантажилось: ${error.message}. Торкніться, щоб повторити.", color = c.danger, fontSize = 12.sp, lineHeight = 16.sp)
                     else -> Text(
-                        "${engineLabel(m)} · ${formatModelSize(m.sizeBytes)}" + (if (current) " · вибрано" else "") +
+                        "${engineLabel(m)} · " + CatalogRules.quant(m.fileName).let { if (it.isEmpty() || m.engine == "mnn") "" else "$it · " } + "${formatModelSize(m.sizeBytes)}" + (if (current) " · вибрано" else "") +
                             (if (m.created.isNotEmpty()) " · ${shortDate(m.created)}" else "") + (if (!ModelCatalog.supported(m)) " · ще не підтримується" else ""),
                         color = if (current) c.success else c.textSecondary, fontSize = 12.sp
                     )

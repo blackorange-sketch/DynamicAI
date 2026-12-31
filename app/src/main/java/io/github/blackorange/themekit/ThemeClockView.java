@@ -60,6 +60,12 @@ public final class ThemeClockView extends View {
         return wmo == 66 || wmo == 67 ? 12 : wmo == 65 ? 9 : wmo == 63 ? 10 : 11;
     }
 
+    private float touchX, touchY;
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) { if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { touchX = e.getX(); touchY = e.getY(); } return super.dispatchTouchEvent(e); }
+    // for the click listener: what the finger is on. CLOCK, DATE or WEATHER
+    public static final int CLOCK = Maml.CLOCK, DATE = Maml.DATE, WEATHER = Maml.WEATHER;
+    public int touched() { return script == null || sw == 0 ? CLOCK : script.at(touchX - left, touchY); }
+
     @Override protected void onMeasure(int w, int h) {
         int ww = MeasureSpec.getSize(w), hh = Math.round(ww * .52f);
         setMeasuredDimension(ww, MeasureSpec.getMode(h) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(h) : MeasureSpec.getMode(h) == MeasureSpec.AT_MOST ? Math.min(hh, MeasureSpec.getSize(h)) : hh);

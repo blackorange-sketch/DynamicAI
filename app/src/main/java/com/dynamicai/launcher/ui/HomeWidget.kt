@@ -44,7 +44,7 @@ fun HomeWidget(
     val look = com.dynamicai.launcher.ui.theme.PhoneTheme.active
     var clockFailed by remember(look) { mutableStateOf(false) }
     if (look?.clock != null && LocalThemeClock.current && !clockFailed) {
-        ThemeClock(look, weather, showWeather, onSettingsLongPress, onFail = { clockFailed = true }, modifier = modifier)
+        ThemeClock(look, weather, showWeather, onSettingsLongPress, onFail = { clockFailed = true }, modifier = modifier, onWeatherTap = onWeatherTap)
         return
     }
     var now by remember { mutableStateOf(LocalDateTime.now()) }

@@ -61,6 +61,7 @@ public final class Maml implements Formula.Names {
         Object old;
         El over;            // what it lies in
         Boolean pressable;
+        int kind = -1;      // what it tells: see CLOCK, DATE, WEATHER
     }
 
     private static final class Anim {
@@ -139,7 +140,9 @@ public final class Maml implements Formula.Names {
         for (int i = 0, had = -1; i < 6 && had != filled.size(); i++) { had = filled.size(); passOn(root); }
         empty(root);
         hollow.removeAll(filled);
+        forget(root);
     }
+    private void forget(El e) { e.kind = -1; for (El x : e.in) forget(x); }
 
     private void fill(El e, List<Map<String, Object>> days) {
         if (e.is("ContentProviderBinder") && String.valueOf(e.get("uri", "uriFormat")).startsWith("content://weather/") && !String.valueOf(e.get("uri")).endsWith("/raw")) {
@@ -592,7 +595,105 @@ public final class Maml implements Formula.Names {
     private void mark(double v) { sign = (sign ^ Double.doubleToLongBits(Math.rint(v * 4))) * 1099511628211L; }
     private void mark(String v) { sign = (sign ^ (v == null ? 0 : v.hashCode())) * 1099511628211L; }
 
-    private void children(El p, float alpha) { for (El e : p.in) try { element(e, alpha); } catch (RuntimeException ignored) {} } // one odd element must not hide the rest
+    private void children(El p, float alpha) { // one odd element must not hide the rest
+        for (El e : p.in) {
+            float[] had = zones == null ? null : m.clone();
+            try { element(e, alpha); } catch (RuntimeException ignored) {}
+            if (had != null) m = had;
+        }
+    }
+
+    // ---- what a touch means
+
+    public static final int CLOCK = 1, DATE = 2, WEATHER = 3;
+    private List<float[]> zones, buttons;    // left, top, right, bottom, kind; null: nobody asks
+    private float[] m = {1, 0, 0, 1, 0, 0};  // from the element to the field: x = m0 * x + m2 * y + m4, y = m1 * x + m3 * y + m5
+    private java.util.Set<String> ofDate, ofTime;
+
+    private void move(float x, float y) { m[4] += m[0] * x + m[2] * y; m[5] += m[1] * x + m[3] * y; }
+    private void turn(float deg, float sx, float sy, float px, float py) {
+        move(px, py);
+        double r = Math.toRadians(deg);
+        float s = (float) Math.sin(r), o = (float) Math.cos(r), a = m[0], b = m[1], q = m[2], d = m[3];
+        m[0] = (a * o + q * s) * sx; m[1] = (b * o + d * s) * sx; m[2] = (q * o - a * s) * sy; m[3] = (d * o - b * s) * sy;
+        move(-px, -py);
+    }
+    private void zone(List<float[]> to, int kind, float x, float y, float ew, float eh) {
+        float[] r = {1e9f, 1e9f, -1e9f, -1e9f, kind};
+        for (int i = 0; i < 4; i++) {
+            float px = x + (i & 1) * ew, py = y + (i >> 1) * eh, tx = m[0] * px + m[2] * py + m[4], ty = m[1] * px + m[3] * py + m[5];
+            r[0] = Math.min(r[0], tx); r[1] = Math.min(r[1], ty); r[2] = Math.max(r[2], tx); r[3] = Math.max(r[3], ty);
+        }
+        r[0] = Math.max(0, r[0]); r[1] = Math.max(0, r[1]); r[2] = Math.min(w, r[2]); r[3] = Math.min(h, r[3]);
+        if (r[2] - r[0] < 2 || r[3] - r[1] < 2 || (r[2] - r[0]) * (r[3] - r[1]) > w * h * .6f) return; // rain over everything is no sign of the weather
+        for (int i = 0; i < 4; i++) r[i] *= k;
+        to.add(r);
+    }
+    private void zone(El e, float x, float y, float ew, float eh) { if (zones != null && kind(e) > 0) zone(zones, kind(e), x, y, ew, eh); }
+
+    private int kind(El e) {
+        if (e.kind >= 0) return e.kind;
+        if (ofDate == null) {
+            ofDate = new java.util.HashSet<>(java.util.Arrays.asList("date", "month", "month1", "year", "day_of_week"));
+            ofTime = new java.util.HashSet<>(java.util.Arrays.asList("hour", "hour12", "hour24", "minute", "second", "ampm"));
+            for (int i = 0, had = -1; i < 6 && had != ofDate.size() + ofTime.size(); i++) { had = ofDate.size() + ofTime.size(); follow(root); }
+        }
+        boolean time = e.is("Time") || e.is("DateTime") && e.get("format", "formatExp") == null, date = false, sky = false;
+        for (String q : new String[]{"src", "srcExp", "srcid", "srcIdExp", "text", "textExp", "paras", "string", "number", "expression", "format", "formatExp"}) {
+            String v = e.get(q);
+            if (v == null) continue;
+            if (q.startsWith("src") && v.toLowerCase(Locale.ROOT).contains("weather")) sky = true;
+            for (java.util.regex.Matcher r = NAME.matcher(v); r.find(); ) { String n = r.group(1); sky |= filled.contains(n); time |= ofTime.contains(n); date |= ofDate.contains(n); }
+            if (v.contains("formatDate(")) { if (hours(v.replaceAll("[#@]\\w+|[A-Za-z]+\\(", ""))) time = true; else date = true; }
+        }
+        if (e.is("DateTime") && !time) { if (hours(String.valueOf(text(e, "format", "formatExp")).replaceAll("'[^']*'", ""))) time = true; else date = true; }
+        return e.kind = sky ? WEATHER : time ? CLOCK : date ? DATE : 0;
+    }
+    private static boolean hours(String f) { return f.matches("(?s).*(H|h|mm|k).*"); }
+    private void follow(El e) {
+        String n = e.get("name"), v = e.get("expression");
+        if (e.is("Var", "VariableCommand") && n != null && v != null) for (java.util.regex.Matcher r = NAME.matcher(v); r.find(); ) { if (ofTime.contains(r.group(1))) ofTime.add(n); if (ofDate.contains(r.group(1))) ofDate.add(n); }
+        for (El x : e.in) follow(x);
+    }
+    // the theme says itself what some places open
+    private static int opens(El e) {
+        String p = String.valueOf(e.get("package")) + e.get("action") + e.get("class");
+        if (e.is("IntentCommand", "Intent")) { if (p.contains("weather")) return WEATHER; if (p.contains("calendar")) return DATE; if (p.contains("deskclock")) return CLOCK; }
+        for (El x : e.in) { int r = opens(x); if (r > 0) return r; }
+        return 0;
+    }
+
+    // Places that open something: left, top, right, bottom in pixels and what. Later ones lie on top; everywhere else is the clock
+    public List<float[]> areas() {
+        List<float[]> l = new ArrayList<>();
+        look();
+        buttons.addAll(zones);
+        for (float[] r : buttons) {
+            boolean had = r[4] == CLOCK;
+            if (had) for (float[] q : buttons) if (q[4] != CLOCK && q[0] < r[2] && r[0] < q[2] && q[1] < r[3] && r[1] < q[3] && size(q) > size(r)) had = false; // digits over a wide place of the date
+            for (float[] q : l) had |= q[4] == r[4] && q[0] <= r[0] + 4 && q[1] <= r[1] + 4 && q[2] >= r[2] - 4 && q[3] >= r[3] - 4;
+            if (!had) l.add(r);
+        }
+        java.util.Collections.sort(l, (a, b) -> Float.compare(size(b), size(a)));
+        zones = buttons = null;
+        return l;
+    }
+    private static float size(float[] r) { return (r[2] - r[0]) * (r[3] - r[1]); }
+    private void look() { zones = new ArrayList<>(); buttons = new ArrayList<>(); m = new float[]{1, 0, 0, 1, 0, 0}; draw(null); }
+
+    // what lies at this point: a text or picture nearby, or a place of the theme's own; the clock when nothing says otherwise
+    public int at(float x, float y) {
+        look();
+        float best = 28 * k, size = 0;
+        int r = 0;
+        for (float[] q : zones) {
+            float far = Math.max(Math.max(q[0] - x, x - q[2]), Math.max(0, Math.max(q[1] - y, y - q[3]))), s = (q[2] - q[0]) * (q[3] - q[1]);
+            if (far < best || far == best && r > 0 && s < size) { best = far; size = s; r = (int) q[4]; }
+        }
+        if (r == 0 || r == CLOCK && best > 0) for (float[] q : buttons) if (x >= q[0] && x <= q[2] && y >= q[1] && y <= q[3]) r = (int) q[4];
+        zones = buttons = null;
+        return r == 0 ? CLOCK : r;
+    }
 
     private void element(El e, float alpha) {
         switch (e.tag) {
@@ -617,6 +718,11 @@ public final class Maml implements Formula.Names {
             String i = e.get("indexName");
             for (int j = 0; j < n; j++) { set(i, (double) j); group(e, a); }
             return;
+        }
+        if (buttons != null && e.is("Button")) {
+            float bw = (float) num(e, "w", num(e, "width")), bh = (float) num(e, "h", num(e, "height"));
+            int o = opens(e);
+            if (o > 0) zone(buttons, o, x(e) + shift(e.get("align", "alignH"), bw), y(e) + shift(e.get("alignV"), bh), bw, bh);
         }
         if (e.is("Group", "Layer", "Button", "Normal", "ElementGroup")) { int had = pressed; if (e.is("Button")) pressed++; try { group(e, a); } finally { pressed = had; } return; }
         if (e.is("Wallpaper")) { wall(e, a); return; }
@@ -667,6 +773,7 @@ public final class Maml implements Formula.Names {
         y += shift(e.get("alignV"), eh);
         mark(x); mark(y); mark(ew); mark(eh); mark(turn * 16); mark(sx * 400); mark(sy * 400);
         if (e.get("name") != null) { vars.put(e.get("name") + ".actual_x", (double) x); vars.put(e.get("name") + ".actual_y", (double) y); vars.put(e.get("name") + ".actual_w", (double) ew); vars.put(e.get("name") + ".actual_h", (double) eh); }
+        if (zones != null) { move(x, y); if (turn != 0 || sx != 1 || sy != 1) turn(turn, sx, sy, px, py); }
         if (c == null) return;
         c.translate(x, y);
         if (turn != 0) c.rotate(turn, px, py);
@@ -775,6 +882,7 @@ public final class Maml implements Formula.Names {
         float ix = x(e), iy = y(e);
         place(e, ix, iy, bw, bh);
         mark(src);
+        zone(e, 0, 0, bw, bh);
         if (id != null && id.matches("(?s).*#(hour|minute).*")) clock(iy + shift(e.get("alignV"), bh), bh);
         List<El> masks = new ArrayList<>();
         for (El m : e.in) if (m.is("Mask")) masks.add(m);
@@ -830,6 +938,7 @@ public final class Maml implements Formula.Names {
         int keep = c == null ? 0 : c.save();
         place(e, x(e), y(e), tw * fit, th * fit);
         mark(s);
+        zone(e, 0, 0, tw * fit, th * fit);
         if (!e.is("ImageNumber")) clock(y(e) + shift(e.get("alignV"), th * fit), th * fit);
         Paint p = paint(e, a);
         if (c != null) {
@@ -1030,6 +1139,7 @@ public final class Maml implements Formula.Names {
         float all0 = high * lines.size(), x = x(e), y = y(e) + shift(e.get("alignV"), num(e, "h") > 0 && e.get("alignV") == null ? 0 : all0), turn = (float) (num(e, "rotation", num(e, "rotationZ")) + animated(e, "RotationAnimation", "angle", 0));
         mark(x); mark(y); mark(turn * 16); mark(s); mark(p.getTextSize()); mark(with(col == null ? 0xffffffff : col, a));
         if (e.is("DateTime") || s.matches("\\d{1,2}[:.]?\\d{0,2}")) clock(y, all0);
+        zone(e, x + shift(al, wide), y, wide, all0);
         if (c == null) return;
         int keep = c.save();
         if (turn != 0) c.rotate(turn, x + (float) num(e, "pivotX"), y(e) + (float) num(e, "pivotY"));

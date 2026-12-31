@@ -624,8 +624,18 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    // Що й звідки відкрили востаннє: після повернення іконка «приземляється» туди ж
+    var launchedAt by remember { mutableStateOf<Pair<String, Rect>?>(null) }
+    val density = LocalDensity.current
+    // Екран могли перестворити посеред руху
+    LaunchedEffect(Unit) { LaunchMotion.hide(); UnlockMotion.recover(ctx, scope, settingsNow.animSpeedPercent) }
     LaunchedEffect(launchingApp) {
         val app = launchingApp ?: return@LaunchedEffect
+        val pace = LaunchMotion.pace(settings.animSpeedPercent)
+        val side = with(density) { 56.dp.toPx() }
+        val from = IconSlots.find(app.packageName, lastTouch)?.rect()?.takeIf { lastTouch == Offset.Unspecified || (it.center - lastTouch).getDistance() < it.width * 6 }
+            ?: Rect(if (lastTouch == Offset.Unspecified) Offset(side, side) else lastTouch, side / 2f)
+        val anim = if (settings.animSpeedPercent > 0) launch { LaunchMotion.open(app, from, pace) } else null
         // Запускаємо одразу: поки грає анімація, додаток уже стартує і до її кінця готовий
         // Спершу даємо намалювати перші кадри анімації, а важкий виклик запуску робимо поза головним потоком —
         // інакше binder-виклик startActivity на мить заморожує UI («ривок»)
@@ -637,9 +647,16 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         }
         // Тримаємо оверлей, доки лаунчер не стане повністю невидимим (додаток уже намальований), максимум 1,3 с.
         // PAUSED настає ще до появи вікна додатка, тому чекаємо саме STOPPED — інакше головний екран блимає.
-        withTimeoutOrNull(1300) {
-            lifecycleOwner.lifecycle.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.STARTED) }
+        var paused = false
+        val covered = withTimeoutOrNull(1300) {
+            lifecycleOwner.lifecycle.currentStateFlow.first {
+                if (it == Lifecycle.State.STARTED) paused = true
+                !it.isAtLeast(Lifecycle.State.STARTED) || (paused && it == Lifecycle.State.RESUMED)
+            }
         }
+        // Програма закрила собою лаунчер — вікно більше не потрібне; інакше (повернулися раніше) згортаємо його назад
+        if (covered != null && !covered.isAtLeast(Lifecycle.State.STARTED)) { LaunchMotion.hide(); launchedAt = app.packageName to from }
+        else if (anim != null) LaunchMotion.back(pace)
         launchingApp = null
     }
 
@@ -653,7 +670,14 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                 wasStopped = true
             } else if (wasStopped) {
                 wasStopped = false
-                if (settingsNow.animSpeedPercent > 0 && launchingApp == null) {
+                val back = launchedAt
+                launchedAt = null
+                if (UnlockMotion.play(ctx, scope, settingsNow.animSpeedPercent)) homeReturn.snapTo(1f)
+                else if (settingsNow.animSpeedPercent > 0 && launchingApp == null) {
+                    if (back != null) scope.launch {
+                        androidx.compose.runtime.withFrameNanos { }
+                        IconSlots.land(back.first, back.second, LaunchMotion.pace(settingsNow.animSpeedPercent))
+                    }
                     homeReturn.snapTo(0f)
                     homeReturn.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 320f))
                 } else homeReturn.snapTo(1f)
@@ -679,26 +703,22 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         label = "screenDepth"
     )
 
-    val launchFade by animateFloatAsState(
-        targetValue = if (launchingApp != null) 0f else 1f,
-        animationSpec = tween(300, easing = FastOutSlowInEasing),
-        label = "launchFade"
-    )
+    UnlockWatcher(ctx, scope, { settingsNow.animSpeedPercent }) { lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
                 // Як в iOS: головний екран трохи зменшується, тьмяніє й розмивається, поки відкривається додаток
-                val t = 1f - launchFade
+                val t = LaunchMotion.depth
                 val d = screenDepth
                 val rr = homeReturn.value
-                alpha = (1f - 0.5f * t) * (1f - d).coerceIn(0f, 1f) * (0.35f + 0.65f * rr)
-                val s = (1f - 0.07f * t) * (1f - 0.06f * d) * (1.05f - 0.05f * rr)
+                alpha = (1f - 0.55f * t) * (1f - d).coerceIn(0f, 1f) * (0.35f + 0.65f * rr)
+                val s = (1f - 0.1f * t) * (1f - 0.06f * d) * (1.05f - 0.05f * rr)
                 scaleX = s
                 scaleY = s
                 if (t > 0.02f && Build.VERSION.SDK_INT >= 31) {
-                    val r = 18.dp.toPx() * t
+                    val r = 30.dp.toPx() * t
                     renderEffect = BlurEffect(r, r, TileMode.Decal)
                 } else renderEffect = null
                 if (lastTouch != Offset.Unspecified && size.width > 0f) {
@@ -711,7 +731,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        ev.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { lastTouch = it.position }
+                        ev.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { lastTouch = it.position; IconSlots.touch = it.position }
                     }
                 }
             }
@@ -788,6 +808,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         val folderBlock: @Composable (Modifier, Dp) -> Unit = { mod, bottomPad ->
             Column(
                 modifier = mod
+                    .flyIn(4)
                     .graphicsLayer {
                         alpha = homeAlpha
                         scaleX = homeScale
@@ -879,6 +900,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                     }
                 },
                 modifier = mod
+                    .flyIn(3, 90f)
                     .alpha(contentAlpha)
                     .graphicsLayer {
                         alpha = homeAlpha
@@ -1026,7 +1048,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                     onVoice = { startVoice() },
                     onClose = { closeSearch() },
                     focusRequester = focusRequester,
-                    modifier = Modifier.padding(vertical = 2.dp)
+                    modifier = Modifier.flyIn(3).padding(vertical = 2.dp)
                 )
             }
 
@@ -1573,7 +1595,8 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
     }
 
     // Анімація запуску поверх усього (поза зумом/затемненням основного екрана)
-    LaunchOverlay(launchingApp, lastTouch)
+    LaunchOverlay()
+    IconBurstLayer()
 
     }
 }

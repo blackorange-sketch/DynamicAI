@@ -146,6 +146,7 @@ internal fun openAppInfo(ctx: Context, packageName: String) {
 
 /** Видалення застосунку: системний діалог, запасний ACTION_DELETE, наостанок — сторінка застосунку. */
 internal fun uninstallApp(ctx: Context, packageName: String) {
+    IconBurst.expect(packageName)
     try {
         val uninstallIntent = Intent(Intent.ACTION_UNINSTALL_PACKAGE).apply {
             data = Uri.fromParts("package", packageName, null)

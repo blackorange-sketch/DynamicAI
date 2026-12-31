@@ -8,6 +8,8 @@ import com.dynamicai.launcher.data.LauncherSettings
 import com.dynamicai.launcher.data.SettingsStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -239,6 +241,7 @@ class MnnLlmEngine(private val context: Context) : LlmEngine {
     }
 
     override suspend fun complete(prompt: String): String? = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext()[Job]
         val s = session
         if (s == null || !s.isReady()) {
             lastError = "MNN engine not ready"
@@ -255,7 +258,7 @@ class MnnLlmEngine(private val context: Context) : LlmEngine {
                         if (!progress.isNullOrEmpty()) {
                             buffer.append(progress)
                         }
-                        return false  // MNN: true = ЗУПИНИТИ генерацію (return true обривав відповідь після 1 токена)
+                        return job?.isActive == false  // MNN: true = ЗУПИНИТИ генерацію (return true обривав відповідь після 1 токена)
                     }
                 })
             }
@@ -272,6 +275,7 @@ class MnnLlmEngine(private val context: Context) : LlmEngine {
         prompt: String,
         onToken: (String) -> Unit
     ): String? = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext()[Job]
         val s = session
         if (s == null || !s.isReady()) {
             lastError = "MNN engine not ready"
@@ -288,7 +292,7 @@ class MnnLlmEngine(private val context: Context) : LlmEngine {
                             buffer.append(progress)
                             try { onToken(progress) } catch (_: Throwable) {}
                         }
-                        return false  // true = зупинити генерацію
+                        return job?.isActive == false  // true = зупинити: людина закрила чат або натиснула «Стоп»
                     }
                 })
             }

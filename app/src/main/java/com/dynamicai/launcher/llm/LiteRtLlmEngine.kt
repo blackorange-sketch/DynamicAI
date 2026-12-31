@@ -9,6 +9,11 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import android.app.ActivityManager
@@ -243,7 +248,14 @@ class LiteRtLlmEngine(private val context: Context) : LlmEngine {
             val tc0 = System.currentTimeMillis()
             e.createConversation(conversationConfig).use { conversation ->
                 // LiteRT-LM сам застосовує chat template з metadata моделі
-                val message = conversation.sendMessage(prompt)
+                // Виклик нижче блокує потік, тож скасування («Стоп», вихід із чату) передає рушієві окрема корутина
+                val lock = Any(); var done = false
+                val message = coroutineScope {
+                    val watch = launch(Dispatchers.IO) {
+                        try { awaitCancellation() } finally { synchronized(lock) { if (!done) try { conversation.cancelProcess() } catch (_: Throwable) {} } }
+                    }
+                    try { conversation.sendMessage(prompt) } finally { synchronized(lock) { done = true }; watch.cancel() }
+                }
                 Log.e(TAG, "⏱ complete: total=${System.currentTimeMillis() - tc0}ms")
                 if (message == null) {
                     lastError = "sendMessage → null"
@@ -260,6 +272,7 @@ class LiteRtLlmEngine(private val context: Context) : LlmEngine {
                 result
             }
         } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
             Log.e(TAG, "complete failed: ${t.message}", t)
             lastError = "exception: ${t.javaClass.simpleName}: ${t.message}"
             null

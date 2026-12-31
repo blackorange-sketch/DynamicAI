@@ -2,6 +2,10 @@ package com.dynamicai.launcher.llm
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -96,9 +100,19 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
         }
     }
 
-    override suspend fun complete(prompt: String): String? {
+    /** Одна відповідь за раз: і наступне питання, і вивантаження чекають, доки рушій справді закінчить попередню. */
+    private val turn = Mutex()
+
+    /** Модель зараз відповідає. */
+    val busy: Boolean get() = turn.isLocked
+
+    private suspend fun <T> answering(block: suspend () -> T): T = turn.withLock {
         lastUsedAt = System.currentTimeMillis()
-        return when (activeKind) {
+        try { block() } finally { lastUsedAt = System.currentTimeMillis() }
+    }
+
+    override suspend fun complete(prompt: String): String? = answering {
+        when (activeKind) {
             Kind.LITERT -> liteRt?.complete(prompt)
             Kind.MNN -> mnn?.complete(prompt)
             Kind.LLAMA -> llama?.complete(prompt)
@@ -106,9 +120,8 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
         }
     }
 
-    override suspend fun streamComplete(prompt: String, onToken: (String) -> Unit): String? {
-        lastUsedAt = System.currentTimeMillis()
-        return when (activeKind) {
+    override suspend fun streamComplete(prompt: String, onToken: (String) -> Unit): String? = answering {
+        when (activeKind) {
             Kind.LITERT -> liteRt?.streamComplete(prompt, onToken)
             Kind.MNN -> mnn?.streamComplete(prompt, onToken)
             Kind.LLAMA -> llama?.streamComplete(prompt, onToken)
@@ -116,7 +129,13 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
         }
     }
 
-    fun close() {
+    /**
+     * Вивантажує модель. Рушій не віддає керування, доки не закінчить відповідь (на великій моделі — десятки секунд),
+     * тому лише поза головним потоком: інакше система вважає, що лаунчер завис.
+     */
+    suspend fun release() = withContext(Dispatchers.IO) { turn.withLock { close() } }
+
+    private fun close() {
         try {
             when (activeKind) {
                 Kind.LITERT -> liteRt?.close()

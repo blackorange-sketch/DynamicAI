@@ -186,14 +186,14 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                     if (llm.isReady && llm.lastUsedAt > 0) {
                         val idle = System.currentTimeMillis() - llm.lastUsedAt
                         val limitMin = settings.value.llmUnloadMinutes
-                        if (limitMin > 0 && idle > limitMin * 60_000L) {
+                        if (limitMin > 0 && !llm.busy && idle > limitMin * 60_000L) {
                             Log.e("LlmUnload", "Auto-unloading LLM after ${idle / 1000}s idle")
-                            llm.close()
+                            modelOpMutex.withLock { llm.release() }
                             _llmReady.value = false
                             MemLog.note(getApplication(), "LLM_UNLOAD idle=${idle / 1000}s")
                         }
                     }
-                } catch (_: Throwable) {}
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {}
             }
         }
     }
@@ -228,7 +228,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ok = modelOpMutex.withLock {
                     withContext(Dispatchers.IO) {
-                        try { llm.close() } catch (t: Throwable) {
+                        try { llm.release() } catch (t: Throwable) {
                             Log.e("LLM_DEBUG", "close failed: ${t.message}")
                         }
                         if (clearGpuCache) {
@@ -1229,7 +1229,8 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
         try { getApplication<Application>().unregisterReceiver(downloadReceiver) } catch (_: Throwable) {}
         try { launcherApps?.unregisterCallback(launcherCallback) } catch (_: Throwable) {}
         try { getApplication<Application>().unregisterComponentCallbacks(iconConfigCallback) } catch (_: Throwable) {}
-        llm.close()
+        // Модель спільна на весь процес, її вивантажить автовивантаження. Тут її не чіпаємо:
+        // закриття чату посеред відповіді вішало головний потік, доки модель не договорить
         tts.shutdown()
         super.onCleared()
     }
@@ -1253,7 +1254,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
                 _llmReady.value = false          // скидаємо прапорець для UI
                 val ok = modelOpMutex.withLock {
                     // close() чекає кінця поточної генерації; робимо це поза головним потоком
-                    withContext(Dispatchers.IO) { llm.close(); System.gc() }
+                    withContext(Dispatchers.IO) { llm.release(); System.gc() }
                     delay(300)
                     ensureLlmLoadedLocked()
                 }
@@ -1417,7 +1418,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
             if (wasCurrent) {
                 // Звільняємо файли моделі перед видаленням
                 _llmReady.value = false
-                try { llm.close() } catch (_: Throwable) {}
+                try { modelOpMutex.withLock { llm.release() } } catch (_: Throwable) {}
             }
             ModelRepository.deleteModel(getApplication(), model)
             if (wasCurrent) {

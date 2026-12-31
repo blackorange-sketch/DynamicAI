@@ -34,7 +34,7 @@ object ModelCatalog {
     private const val API = "https://huggingface.co/api/models"
     private const val SINCE = "2026-02"
     /** Змінюється разом із правилами відбору: старий збережений список тоді перевіряється наново. */
-    private const val RULES = 2
+    private const val RULES = 3
     private const val DAY = 24 * 3600_000L
 
     private data class Source(val engine: String, val author: String, val limit: Int)

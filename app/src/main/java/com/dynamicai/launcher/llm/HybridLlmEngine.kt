@@ -32,5 +32,7 @@ class HybridLlmEngine(private val context: Context) : LlmEngine {
 
     override suspend fun streamComplete(prompt: String, onToken: (String) -> Unit): String? = null
 
-    fun close() {}
+    val busy: Boolean get() = false
+
+    suspend fun release() {}
 }

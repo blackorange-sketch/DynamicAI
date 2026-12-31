@@ -12,7 +12,7 @@ object CatalogRules {
         "embed|rerank|guard|classif|asr|tts|ocr|whisper|audio|voxtral|speech|transcri|translat|-mt\\d|encoder|diffusion|denois|detect|reward|" +
             "-base|_base|math|coder|-jp|medgemma|biomed|retriev|extract|draft|dflash|eagle|mtp|video|t2v|i2v|ti2v|image|music|safety|saferl|prover|" +
             "-vl|vl-|vision|omni|fastvlm|internvl|smolvlm|minicpm-v|reader-lm|websailor|distilled|abliterat|uncensored|heretic|secops|gui|web-|" +
-            "weight-space|decision|system-?one|(^|[-_])d\\d+[-_]|chart|-rag|pocket|sft|-exp|tensor|npu|kev-", RegexOption.IGNORE_CASE
+            "weight-space|nemotron-labs|decision|system-?one|(^|[-_])d\\d+[-_]|chart|-rag|pocket|sft|-exp|tensor|npu|kev-", RegexOption.IGNORE_CASE
     )
     private val ACTIVE = Regex("A\\d+(?:\\.\\d+)?B", RegexOption.IGNORE_CASE)
     private val PARAMS = Regex("(?<![\\d.A-Za-z])E?(\\d+(?:[._]\\d+)?)\\s?B(?![a-z])", RegexOption.IGNORE_CASE)

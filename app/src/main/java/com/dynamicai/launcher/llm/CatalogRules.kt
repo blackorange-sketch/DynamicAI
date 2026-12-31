@@ -12,7 +12,7 @@ object CatalogRules {
         "embed|rerank|guard|classif|asr|tts|ocr|whisper|audio|voxtral|speech|transcri|translat|-mt\\d|encoder|diffusion|denois|detect|reward|" +
             "-base|_base|math|coder|-jp|medgemma|biomed|retriev|extract|draft|dflash|eagle|mtp|video|t2v|i2v|ti2v|image|music|safety|saferl|prover|" +
             "-vl|vl-|vision|omni|fastvlm|internvl|smolvlm|minicpm-v|reader-lm|websailor|distilled|abliterat|uncensored|heretic|secops|gui|web-|" +
-            "weight-space|chart|-rag|pocket|sft|-exp|tensor|npu|kev-", RegexOption.IGNORE_CASE
+            "weight-space|decision|system-?one|(^|[-_])d\\d+[-_]|chart|-rag|pocket|sft|-exp|tensor|npu|kev-", RegexOption.IGNORE_CASE
     )
     private val ACTIVE = Regex("A\\d+(?:\\.\\d+)?B", RegexOption.IGNORE_CASE)
     private val PARAMS = Regex("(?<![\\d.A-Za-z])E?(\\d+(?:[._]\\d+)?)\\s?B(?![a-z])", RegexOption.IGNORE_CASE)
@@ -26,6 +26,12 @@ object CatalogRules {
         val b = billions(repo) ?: return false
         return b in 0.5..5.0
     }
+
+    /** Позначки автора на Hugging Face: моделі, що не ведуть розмову (вибір із варіантів, вектори, мовлення…). */
+    private val NOT_CHAT_TAGS = setOf("decision-model", "system-one", "classification", "text-classification", "sentence-transformers", "sentence-similarity",
+        "feature-extraction", "text-ranking", "text-embeddings-inference", "automatic-speech-recognition", "text-to-speech", "translation")
+    private val CHAT_TASKS = setOf("text-generation", "image-text-to-text", "any-to-any")
+    fun chatByTags(task: String, tags: List<String>): Boolean = (task.isEmpty() || task in CHAT_TASKS) && tags.none { it.lowercase() in NOT_CHAT_TAGS }
 
     private fun sizeOk(f: RepoFile) = f.size in MIN_BYTES..MAX_BYTES
 
@@ -57,7 +63,21 @@ object CatalogRules {
     /** Однакова модель від різних авторів → один ключ. */
     fun key(repo: String): String = repo.substringAfter('/').lowercase().replace(Regex("[-_.]?(gguf|mnn|litert(-lm)?|instruct|it)(?=$|[-_])"), "").replace(Regex("[^a-z0-9]"), "")
 
-    fun title(repo: String): String = repo.substringAfter('/').replace(Regex("[-_](GGUF|MNN|LiteRT(-LM)?|litert-lm)$", RegexOption.IGNORE_CASE), "").replace('-', ' ').replace('_', ' ')
+    private val CONVERTED = Regex("[-_.](gguf|mnn|litert(-lm)?|bf16|fp16|f16|fp8|qa[dt]|unquantized|q\\d\\w*|w\\d\\w*|int\\d|mixed|mobile|blockwise|instruct|it)(?=$|[-_.])", RegexOption.IGNORE_CASE)
+    private fun family(repo: String): String { var n = repo.substringAfter('/'); while (true) { val m = n.replace(CONVERTED, ""); if (m == n) break; n = m }; return n.lowercase().replace(Regex("[^a-z0-9]"), "") }
+
+    /** Та сама модель в іншому форматі («X-GGUF» ← «nvidia/X-BF16»), а не її предок, з якого її донавчили. */
+    fun sameModel(a: String, b: String): Boolean { val x = family(a); val y = family(b); return x.isNotEmpty() && y.isNotEmpty() && (x.endsWith(y) || y.endsWith(x)) }
+
+    /** Назва для людини: «gemma-4-E2B-it-GGUF» → «Gemma 4 E2B». */
+    fun title(repo: String): String = repo.substringAfter('/').replace(Regex("[-_](GGUF|MNN|LiteRT(-LM)?)$", RegexOption.IGNORE_CASE), "")
+        .split('-', '_', ' ').filter { it.isNotEmpty() && !it.equals("it", true) && !it.equals("instruct", true) }
+        .let { w -> if (w.size > 2 && w[0].equals("nvidia", true)) w.drop(1) else w }
+        .joinToString(" ") { w -> if (Regex("[\\d.]+b").matches(w)) w.uppercase() else if (w.length > 2 && w[0].isLowerCase() && w.all { it.isLowerCase() || it.isDigit() || it == '.' }) w.replaceFirstChar(Char::uppercase) else w }
+
+    private val QUANT_IN_NAME = Regex("\\s+(QA[DT][ -])?(Q4_K_M|Q4_0|Q8_0|INT[248])(\\s+QA[DT])?(?=\\s|$)", RegexOption.IGNORE_CASE)
+    /** Назва без квантування: воно показується окремо, дрібнішим. */
+    fun withoutQuant(name: String): String = name.replace(QUANT_IN_NAME, "").trim()
 
     fun quant(file: String): String = Regex("QA[DT]-Q4_0|Q4_K_M|Q4_0|mixed_int4|int4|int2|int8", RegexOption.IGNORE_CASE).find(file)?.value.orEmpty().uppercase().replace("MIXED_", "").replace("-", " ")
 
@@ -84,13 +104,20 @@ object CatalogRules {
         t = t.replace(Regex("```.*?(```|$)", RegexOption.DOT_MATCHES_ALL), "\n")
             .replace(Regex("<(style|script|table|details|svg)[^>]*>.*?</\\1>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "\n")
             .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("<a\\s[^>]*>(.*?)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))) { m -> "\u0001" + m.groupValues[1].replace(Regex("<[^>]*>|\\s+"), " ").trim() + "\u0002" }
             .replace(Regex("</(p|div|li|h\\d|tr|br)>|<br\\s*/?>", RegexOption.IGNORE_CASE), "\n").replace(Regex("<[^>\\n]*>"), "").replace(Regex("<[^>]*>"), "")
             .replace(Regex("\\[!\\[[^\\]]*]\\([^)]*\\)]\\([^)]*\\)"), "").replace(Regex("!\\[[^\\]]*]\\([^)]*\\)"), "")
-            .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1").replace(Regex("https?://\\S+"), "")
+            .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "\u0001$1\u0002").replace(Regex("https?://\\S+"), "")
             .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+            .replace(Regex("\\\\([-\\\\`*_{}\\[\\]()#+.!|<>~])"), "$1")
         val out = ArrayList<String>()
         for (raw in t.lines()) {
             var l = raw.trim()
+            // Рядок із самих посилань («Try LFM • Docs • Discord») — це меню сторінки, а не опис
+            if ('\u0001' in l) {
+                if (!l.startsWith("#") && l.replace(Regex("\u0001[^\u0002]*\u0002"), "").none { it.isLetterOrDigit() }) continue
+                l = l.replace("\u0001", "").replace("\u0002", "")
+            }
             if (l.startsWith("|") || Regex("^[-=*_|:\\s]{3,}$").matches(l) || Regex("^\\[!\\w+]").containsMatchIn(l.removePrefix("> "))) continue
             val head = l.startsWith("#")
             l = l.trimStart('#', '>', ' ').replace(Regex("\\*\\*|__|`|~~"), "").replace(Regex("(?<!\\w)\\*(?=\\S)|(?<=\\S)\\*(?!\\w)"), "").replace(Regex("[\\t ]+"), " ").trim()

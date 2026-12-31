@@ -33,6 +33,8 @@ object ModelCatalog {
     const val LITERT_VERSION = "0.21.0"
     private const val API = "https://huggingface.co/api/models"
     private const val SINCE = "2026-02"
+    /** Змінюється разом із правилами відбору: старий збережений список тоді перевіряється наново. */
+    private const val RULES = 2
     private const val DAY = 24 * 3600_000L
 
     private data class Source(val engine: String, val author: String, val limit: Int)
@@ -65,15 +67,16 @@ object ModelCatalog {
         try {
             val o = JSONObject(file(ctx).takeIf { it.exists() }?.readText() ?: return)
             _models.value = o.getJSONArray("models").let { a -> List(a.length()) { read(a.getJSONObject(it)) } }
+                .filter { CatalogRules.fitsPhone(it.repo) || ModelRepository.getModelFile(ctx, it).exists() }
             rejected = o.optJSONObject("rejected")?.let { r -> r.keys().asSequence().associateWith { r.getString(it) } } ?: emptyMap()
             seen = o.optJSONArray("seen")?.let { a -> List(a.length()) { a.getString(it) }.toSet() } ?: emptySet()
-            _status.value = Status(checkedAt = o.optLong("checked"), fresh = countFresh())
+            _status.value = Status(checkedAt = if (o.optInt("rules") == RULES) o.optLong("checked") else 0L, fresh = countFresh())
         } catch (t: Throwable) { Log.w(TAG, "load: ${t.message}") }
     }
 
     private fun save(ctx: Context) = try {
         val tmp = File(ctx.filesDir, "model_catalog.tmp")
-        tmp.writeText(JSONObject().put("checked", _status.value.checkedAt).put("models", JSONArray(_models.value.map(::write)))
+        tmp.writeText(JSONObject().put("rules", RULES).put("checked", _status.value.checkedAt).put("models", JSONArray(_models.value.map(::write)))
             .put("rejected", JSONObject(rejected)).put("seen", JSONArray(seen)).toString())
         tmp.renameTo(file(ctx))
     } catch (t: Throwable) { Log.w(TAG, "save: ${t.message}"); false }
@@ -116,14 +119,15 @@ object ModelCatalog {
         for (src in SOURCES) {
             val list = try {
                 JSONArray(get("$API?author=${src.author}&sort=createdAt&direction=-1&limit=${src.limit}" + (if (src.engine == "gguf") "&filter=gguf" else "") +
-                    "&expand[]=createdAt&expand[]=lastModified&expand[]=downloads"))
+                    "&expand[]=createdAt&expand[]=lastModified&expand[]=downloads&expand[]=pipeline_tag&expand[]=tags"))
             } catch (e: IOException) {
                 // Автор недоступний — лишаємо те, що знали
                 failed++; Log.w(TAG, "${src.author}: ${e.message}")
                 out += _models.value.filter { it.repo.startsWith(src.author + "/") }; continue
             }
             val todo = List(list.length()) { list.getJSONObject(it) }
-                .filter { it.optString("createdAt") >= SINCE && CatalogRules.fitsPhone(it.getString("id")) }
+                .filter { it.optString("createdAt") >= SINCE && CatalogRules.fitsPhone(it.getString("id")) &&
+                    CatalogRules.chatByTags(it.optString("pipeline_tag"), it.optJSONArray("tags")?.let { a -> List(a.length()) { i -> a.optString(i) } }.orEmpty()) }
             out += coroutineScope {
                 todo.chunked(6).flatMap { part ->
                     part.map { o -> async { inspect(src, o, old[o.getString("id")], bad) } }.awaitAll().flatten()
@@ -162,13 +166,13 @@ object ModelCatalog {
                     repoName = repo, created = created, modified = modified, downloads = downloads, files = fs))
             }.orEmpty()
             "gguf" -> CatalogRules.pickGguf(files).map { f ->
-                LlmModel("gguf-hf-${f.name.removeSuffix(".gguf").lowercase()}", "$title ${CatalogRules.quant(f.name)}", base + f.name, f.size,
+                LlmModel("gguf-hf-${f.name.removeSuffix(".gguf").lowercase()}", named(repo, "gguf", f.name), base + f.name, f.size,
                     "${ModelRepository.GGUF_DIR}/${f.name}", listOf("CPU"), "gguf", repo, created, modified, downloads)
             }
             else -> CatalogRules.pickLitert(files).let { fs ->
                 val need = if (fs.isEmpty()) "" else try { CatalogRules.minRuntime(get("https://huggingface.co/$repo/raw/main/README.md")) } catch (_: IOException) { "" }
                 fs.map { f ->
-                    LlmModel("hf-${name.lowercase()}-${f.name.removeSuffix(".litertlm").lowercase()}", "$title ${CatalogRules.quant(f.name)}".trim(), base + f.name, f.size,
+                    LlmModel("hf-${name.lowercase()}-${f.name.removeSuffix(".litertlm").lowercase()}", named(repo, "litert", f.name), base + f.name, f.size,
                         "litert_models/${name}__${f.name}", if ("gpu" in f.name.lowercase()) listOf("GPU") else listOf("CPU", "GPU"), "litert",
                         repo, created, modified, downloads, needs = need)
                 }
@@ -193,10 +197,10 @@ object ModelCatalog {
             is JSONArray -> List(v.length()) { v.optString(it) }; is String -> listOf(v); else -> emptyList()
         }
         var page = repo; var meta = data(own)
-        // Ланцюжок «GGUF → донавчена → …»: ідемо до першого джерела з описом, не далі двох кроків
+        // «GGUF → оригінал»: ідемо вгору, лише доки це та сама модель. Далі йде предок, і його опис розповідав би про іншу модель
         for (step in 0 until 2) {
             val up = strings(meta, "base_model").firstOrNull { '/' in it } ?: break
-            if (up.endsWith("-Base", true)) break
+            if (up.endsWith("-Base", true) || !CatalogRules.sameModel(repo, up)) break
             try { meta = data(JSONObject(get("$API/$up"))); page = up } catch (_: IOException) { break }
         }
         val md = try { get("https://huggingface.co/$page/raw/main/README.md") } catch (e: IOException) {
@@ -235,8 +239,10 @@ object ModelCatalog {
         .put("b", JSONArray(m.supportedBackends)).put("e", m.engine).put("r", m.repo).put("c", m.created).put("m", m.modified).put("d", m.downloads).put("v", m.needs)
         .put("fs", JSONArray(m.files.map { JSONObject().put("n", it.name).put("s", it.size) }))
 
+    private fun named(repo: String, engine: String, file: String) = CatalogRules.title(repo) + if (engine == "mnn") "" else (" " + CatalogRules.quant(file)).trimEnd()
+
     private fun read(o: JSONObject) = LlmModel(
-        o.getString("id"), o.getString("n"), o.getString("u"), o.getLong("s"), o.getString("f"),
+        o.getString("id"), named(o.getString("r"), o.getString("e"), o.getString("f")), o.getString("u"), o.getLong("s"), o.getString("f"),
         o.getJSONArray("b").let { a -> List(a.length()) { a.getString(it) } }, o.getString("e"), o.getString("r"), o.getString("c"), o.optString("m"),
         o.optInt("d"), o.optString("v"),
         o.optJSONArray("fs")?.let { a -> List(a.length()) { a.getJSONObject(it).let { f -> CatalogRules.RepoFile(f.getString("n"), f.getLong("s")) } } }.orEmpty()

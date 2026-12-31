@@ -2,6 +2,7 @@ package com.dynamicai.launcher.ui
 
 import android.content.Intent
 import android.provider.AlarmClock
+import android.provider.CalendarContract
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,17 +26,28 @@ fun ThemeClock(
     showWeather: Boolean,
     onLongPress: (() -> Unit)?,
     onFail: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onWeatherTap: (() -> Unit)? = null
 ) {
     val longPress by rememberUpdatedState(onLongPress)
+    val weatherTap by rememberUpdatedState(onWeatherTap)
     LaunchedEffect(look) { PhoneTheme.clockShown() }
     AndroidView(
         modifier = modifier.fillMaxWidth(),
         factory = { c ->
             ThemeClockView(c).apply {
                 setOnClickListener {
+                    // Що під пальцем: дата, погода чи годинник
+                    val to = when (touched()) {
+                        ThemeClockView.WEATHER -> { weatherTap?.invoke(); null }
+                        ThemeClockView.DATE -> Intent(
+                            Intent.ACTION_VIEW,
+                            CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath(System.currentTimeMillis().toString()).build()
+                        )
+                        else -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                    }
                     try {
-                        c.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        to?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     } catch (_: Exception) {}
                 }
                 setOnLongClickListener { longPress?.invoke(); true }

@@ -270,7 +270,7 @@ fun AppRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Єдина підкладка під іконку
-        IconPlate(iconSizeDp) {
+        IconPlate(iconSizeDp, pkg = app.packageName) {
             Icon(
                 bitmap = remember(app.bitmap, app.icon) { (app.bitmap ?: app.icon.toBitmap(96, 96)).asImageBitmap() },
                 contentDescription = app.label,

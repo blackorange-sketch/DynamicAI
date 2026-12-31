@@ -41,6 +41,7 @@ fun IconPlate(
     iconSizeDp: Int,
     modifier: Modifier = Modifier,
     innerModifier: Modifier = Modifier,
+    pkg: String? = null,          // чия іконка: з неї виростає вікно програми
     content: @Composable BoxScope.() -> Unit
 ) {
     val pad = LocalGridStyle.current.platePadDp
@@ -50,6 +51,7 @@ fun IconPlate(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .launchSlot(pkg)
             .size((iconSizeDp + pad).dp)
             .clip(plate)
             .background(

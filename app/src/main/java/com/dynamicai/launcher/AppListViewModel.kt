@@ -476,7 +476,7 @@ class AppListViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onPackagesGone(pkgs: Collection<String>) {
         if (pkgs.isEmpty()) return
-        pkgs.forEach { repo.forgetIcon(it) }
+        pkgs.forEach { p -> repo.forgetIcon(p); try { com.dynamicai.launcher.ui.IconBurst.removed(p, _apps.value.firstOrNull { it.packageName == p }?.bitmap) } catch (_: Throwable) {} }
         val set = pkgs.toSet()
         val next = _apps.value.filterNot { it.packageName in set }
         if (next.size != _apps.value.size) {

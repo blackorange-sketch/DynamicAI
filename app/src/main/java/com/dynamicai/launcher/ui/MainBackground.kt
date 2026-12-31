@@ -1,5 +1,6 @@
 package com.dynamicai.launcher.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
 import com.dynamicai.launcher.ui.theme.shownBackground
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -62,7 +63,8 @@ fun MainBackground(settings: LauncherSettings) {
                 contentScale = ContentScale.Crop,
                 // Мала розмита картинка розтягується з білінійною фільтрацією — на око як повна
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
-                modifier = Modifier.fillMaxSize()
+                // Відкриття програми: фото трохи наближається
+                modifier = Modifier.fillMaxSize().graphicsLayer { val z = 1f + 0.14f * LaunchMotion.depth; scaleX = z; scaleY = z }
             )
         }
     }

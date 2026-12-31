@@ -236,6 +236,7 @@ fun Dock(
             )
             if (item.isFolder) {
                 IconPlate(iconSizeDp, Modifier
+                            .flyIn(4 + index, 40f)
                             .onGloballyPositioned { centers[index] = it.positionInWindow().x + it.size.width / 2f }
                             .graphicsLayer {
                             alpha = itemAlpha
@@ -258,7 +259,9 @@ fun Dock(
                 item.bitmap?.let {
                     IconPlate(
                         iconSizeDp,
-                        Modifier
+                        pkg = item.id,
+                        modifier = Modifier
+                            .flyIn(4 + index, 40f)
                             .onGloballyPositioned { centers[index] = it.positionInWindow().x + it.size.width / 2f }
                             .graphicsLayer {
                             alpha = itemAlpha
@@ -268,7 +271,7 @@ fun Dock(
                             transformOrigin = TransformOrigin(0.5f, 1f)
                             translationY = (1f - itemAlpha) * 14.dp.toPx() - (lens - 1f) * 10.dp.toPx()
                         },
-                        Modifier.pressable(
+                        innerModifier = Modifier.pressable(
                             onTap = { onLaunch(item) },
                             onLongPress = { onLongClick(item) }
                         )

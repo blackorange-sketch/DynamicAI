@@ -279,7 +279,7 @@ internal fun AppGridItem(
                 )
             )
         }
-        IconPlate(iconSizeDp) {
+        IconPlate(iconSizeDp, pkg = app.packageName) {
             Icon(
                 bitmap = remember(app.bitmap) { app.bitmap!!.asImageBitmap() },
                 contentDescription = app.label,

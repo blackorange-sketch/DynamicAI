@@ -203,7 +203,7 @@ fun HomeWidgetPage(
             if (s != null) s.add(w) else slots.add(mutableListOf(w))
         }
         slots.forEachIndexed { i, s ->
-            Box(Modifier.appearStagger(i)) {
+            Box(Modifier.flyIn(i, -60f).appearStagger(i)) {
                 if (s.size == 1) renderOne(s[0])
                 else WidgetStack(s) { renderOne(it) }
             }

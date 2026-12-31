@@ -14,6 +14,7 @@ class DynamicApp : Application() {
         super.onCreate()
         startTick()
         com.dynamicai.launcher.ui.theme.PhoneTheme.start(this)
+        try { com.dynamicai.launcher.battery.BatteryLog.start(this) } catch (_: Throwable) {}
         // Модель Vosk (~140 МБ) від видаленої офлайн-активації більше не потрібна
         Thread { try { java.io.File(filesDir, "vosk-uk").takeIf { it.exists() }?.deleteRecursively() } catch (_: Throwable) {} }.start()
         MemLog.note(this, "APP_START")

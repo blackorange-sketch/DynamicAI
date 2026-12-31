@@ -56,6 +56,7 @@ internal fun ColumnScope.ToolsPage(settings: LauncherSettings, onChange: (Launch
     SettingsGroup {
         LinkRow("Макроси", "Ланцюжки дій за командою, часом або подією") { actions.openMacros() }
         LinkRow("Нотатки") { actions.openNotes() }
+        LinkRow("Батарея", "Швидкість зарядки, розхід, витрати програм") { actions.openPage("tools:battery") }
     }
     SettingsGroup("Застосунки й пошук") {
         LinkRow("Застосунки за замовчуванням", "Браузер, музика, карти…") { actions.openPage("tools:defaults") }

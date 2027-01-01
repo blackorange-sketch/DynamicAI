@@ -44,18 +44,20 @@ data class HubEvent(val action: String, val query: String, val id: Long)
 
 class MainActivity : ComponentActivity() {
     private val vm: AppListViewModel by viewModels()
+    /** Зростає з кожним «Додому»: відкрите меню тоді закривається. */
+    private var homePress by mutableStateOf(0)
     private var hubEvent = mutableStateOf<HubEvent?>(null)
 
     override fun onResume() {
         super.onResume()
-        try { FloatingDockService.hide(this) } catch (_: Exception) {}
+        try { FloatingDockService.onHome(true) } catch (_: Exception) {}
         try { vm.refreshIfStale() } catch (_: Throwable) {}
         com.dynamicai.launcher.ui.theme.PhoneTheme.refresh()
     }
 
     override fun onPause() {
         super.onPause()
-        try { FloatingDockService.show(this) } catch (_: Exception) {}
+        try { FloatingDockService.onHome(false) } catch (_: Exception) {}
     }
 
     private var aiQuery: String? = null
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) homePress++
         handleAssistIntent(intent)
         handleHubIntent(intent)
     }
@@ -152,7 +155,7 @@ class MainActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize()) {
                         MainBackground(settings)
                         IconLayoutProvider(settings) {
-                            HomeScreen(vm = vm, hubEvent = hubEvent.value)
+                            HomeScreen(vm = vm, hubEvent = hubEvent.value, homePress = homePress)
                         }
                     }
                 }

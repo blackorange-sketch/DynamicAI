@@ -70,7 +70,7 @@ object AiHubOverlay {
         appContext = context.applicationContext
         try {
             // Ховаємо док, щоб він не перекривав кнопки
-            try { FloatingDockService.hide(context) } catch (_: Throwable) {}
+            try { FloatingDockService.onHub(true) } catch (_: Throwable) {}
 
             val wmLocal = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val lcOwner = HubLifecycleOwner()
@@ -123,7 +123,7 @@ object AiHubOverlay {
         // Повертаємо док (якщо він був увімкнений)
         // (перевірка налаштувань не потрібна, show() сам перевірить)
         appContext?.let {
-            try { FloatingDockService.show(it) } catch (_: Throwable) {}
+            try { FloatingDockService.onHub(false) } catch (_: Throwable) {}
         }
     }
 

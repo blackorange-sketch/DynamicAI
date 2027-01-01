@@ -136,7 +136,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launcher.HubEvent? = null) {
+fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launcher.HubEvent? = null, homePress: Int = 0) {
     val apps by vm.apps.collectAsStateWithLifecycle()
     val dockPkgs by vm.dockPkgs.collectAsStateWithLifecycle()
     val response by vm.response.collectAsStateWithLifecycle()
@@ -344,6 +344,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         } catch (_: Exception) {}
     }
 
+    LaunchedEffect(homePress) { if (homePress > 0) drawerOpen = false }
     LaunchedEffect(hubEvent) {
         val ev = hubEvent ?: return@LaunchedEffect
         delay(300) // Затримка, щоб лаунчер встиг з'явитися на екрані
@@ -472,6 +473,8 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         hideListImmediately()
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         launchingApp = app
+        // Меню не чекає під програмою: після «Додому» має бути головний екран
+        drawerOpen = false
     }
 
     fun submit(text: String) {
@@ -668,6 +671,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
         lifecycleOwner.lifecycle.currentStateFlow.collect { st ->
             if (!st.isAtLeast(Lifecycle.State.STARTED)) {
                 wasStopped = true
+                drawerOpen = false
             } else if (wasStopped) {
                 wasStopped = false
                 val back = launchedAt
@@ -705,6 +709,20 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
 
     UnlockWatcher(ctx, scope, { settingsNow.animSpeedPercent }) { lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
 
+    // Жест «Додому» не має ставати свайпом по головному екрану: відкидаємо рухи від нижнього краю (там жести системи)
+    // і дотики, що почалися, поки екран ще тільки повертався
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    val systemZone by rememberUpdatedState(WindowInsets.mandatorySystemGestures.getBottom(LocalDensity.current))
+    val touchAt = remember { longArrayOf(0L) }
+    val resumedAt = remember { longArrayOf(0L) }
+    DisposableEffect(lifecycleOwner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) resumedAt[0] = android.os.SystemClock.uptimeMillis() }
+        lifecycleOwner.lifecycle.addObserver(o)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(o) }
+    }
+    fun ownSwipe(): Boolean = lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED &&
+        touchAt[0] - resumedAt[0] > 350 && lastTouch != Offset.Unspecified && lastTouch.y < rootView.height - systemZone
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -731,7 +749,7 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        ev.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { lastTouch = it.position; IconSlots.touch = it.position }
+                        ev.changes.firstOrNull { it.pressed && !it.previousPressed }?.let { lastTouch = it.position; touchAt[0] = android.os.SystemClock.uptimeMillis(); IconSlots.touch = it.position }
                     }
                 }
             }
@@ -754,17 +772,20 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
             }
             .pointerInput(Unit) {
                 var swipeFired = false
+                var moved = 0f
+                val enough = 36.dp.toPx()
                 detectVerticalDragGestures(
-                    onDragStart = { swipeFired = false },
+                    onDragStart = { swipeFired = !ownSwipe(); moved = 0f },
                     onDragEnd = { swipeFired = false },
                     onDragCancel = { swipeFired = false }
                 ) { _, dragAmount ->
-                    if (Math.abs(dragAmount) > 10f && !swipeFired
+                    moved += dragAmount
+                    if (Math.abs(moved) > enough && !swipeFired
                         && !drawerOpen && !searchActive && !showSettings
                         && openFolder == null && !showNotesScreen && !showMacroManager
                     ) {
                         swipeFired = true
-                        runGesture(if (dragAmount > 0f) settingsNow.gestureSwipeDown else settingsNow.gestureSwipeUp)
+                        runGesture(if (moved > 0f) settingsNow.gestureSwipeDown else settingsNow.gestureSwipeUp)
                     }
                 }
             }
@@ -890,7 +911,9 @@ fun HomeScreen(vm: AppListViewModel = viewModel(), hubEvent: com.dynamicai.launc
                 appeared = dockAppeared,
                 badges = dockBadges,
                 onSwipeUp = {
-                    if (settings.showRecentButton) {
+                    if (!ownSwipe()) {
+                        // жест системи, не наш
+                    } else if (settings.showRecentButton) {
                         // Recent увімкнено — показуємо його
                         showRecent = true
                         vm.loadRecentTasks()

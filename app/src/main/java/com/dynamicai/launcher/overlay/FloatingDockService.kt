@@ -124,20 +124,27 @@ class FloatingDockService : Service() {
     private var receiverRegistered = false
     private var dockHidden = false
 
-    /** Док ховається, коли відкрита клавіатура або (за бажанням) телефон у ландшафті — відео, ігри. */
+    /**
+     * Єдине місце, де вирішується, чи видно док. Причин сховати його кілька (головний екран, помічник, клавіатура, ландшафт),
+     * і поки діє хоч одна, він схований: інакше поворот із ландшафту показував його поверх головного екрана.
+     */
     private fun updateDockVisibility() {
         try {
             if (!::rootLayout.isInitialized) return
             val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val hide = (keyboardUp && settings.overlayHideOnKeyboard) || (landscape && settings.overlayHideInLandscape)
-            if (hide == dockHidden) return
+            val atOnce = homeShown || hubShown
+            val hide = atOnce || (keyboardUp && settings.overlayHideOnKeyboard) || (landscape && settings.overlayHideInLandscape)
+            if (hide == dockHidden && !atOnce) return
             dockHidden = hide
             rootLayout.animate().cancel()
-            if (hide) {
+            if (atOnce) {
+                rootLayout.alpha = 0f
+                rootLayout.visibility = View.GONE
+            } else if (hide) {
                 rootLayout.animate().alpha(0f).setDuration(150).withEndAction { rootLayout.visibility = View.GONE }.start()
             } else {
                 rootLayout.visibility = View.VISIBLE
-                rootLayout.animate().alpha(1f).setDuration(200).start()
+                rootLayout.animate().alpha(1f).setDuration(200).withEndAction { }.start()
             }
         } catch (_: Throwable) {}
     }
@@ -893,13 +900,14 @@ class FloatingDockService : Service() {
 
         @Volatile private var instance: FloatingDockService? = null
 
-        fun hide(ctx: Context) {
-            instance?.rootLayout?.visibility = View.GONE
-        }
+        @Volatile private var homeShown = false
+        @Volatile private var hubShown = false
 
-        fun show(ctx: Context) {
-            instance?.rootLayout?.visibility = View.VISIBLE
-        }
+        /** Головний екран на передньому плані: док там не потрібен. */
+        fun onHome(shown: Boolean) { homeShown = shown; instance?.updateDockVisibility() }
+
+        /** Відкрито вікно помічника поверх програми. */
+        fun onHub(shown: Boolean) { hubShown = shown; instance?.updateDockVisibility() }
 
         fun start(ctx: Context) {
             try {

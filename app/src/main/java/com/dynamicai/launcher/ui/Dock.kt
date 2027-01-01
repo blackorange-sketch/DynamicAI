@@ -92,6 +92,7 @@ fun Dock(
     val iconPx = with(LocalDensity.current) { iconSizeDp.dp.toPx() }
     val currentItems by rememberUpdatedState(items)
     val currentLaunch by rememberUpdatedState(onLaunch)
+    val currentSwipeUp by rememberUpdatedState(onSwipeUp)
     fun lensScale(i: Int): Float {
         val k = lensK.value
         if (k < 0.001f || lensX.value.isNaN()) return 1f
@@ -105,8 +106,11 @@ fun Dock(
             .fillMaxWidth()
             .onGloballyPositioned { rowLeft = it.positionInWindow().x }
             .pointerInput(Unit) {
-                detectVerticalDragGestures { _, dragAmount ->
-                    if (dragAmount < -20) onSwipeUp()
+                var moved = 0f
+                var fired = false
+                detectVerticalDragGestures(onDragStart = { moved = 0f; fired = false }) { _, dragAmount ->
+                    moved += dragAmount
+                    if (!fired && moved < -32.dp.toPx()) { fired = true; currentSwipeUp() }
                 }
             }
             .pointerInput(Unit) {
